@@ -1,12 +1,12 @@
 # 0008: The royalty
 
-Status: Accepted; maintained terminology backfill
+Status: Accepted for product prose. Technical naming extended by [0010](0010-emissary-role.md).
 Pacific date: 2026-11-21
 
 ## Context
 
 Monarchy's maintained descriptions used an earlier collective name for the Queen,
-Secretary and their agents. The owner selected "the royalty" and explicitly
+her coordinator and their agents. The owner selected "the royalty" and explicitly
 requested that existing wording be updated, rather than applying the choice only
 to new writing.
 
@@ -20,8 +20,8 @@ when the sentence describes a software instance rather than the collective.
 
 ## What stays unchanged
 
-Keep technical contracts such as `court_id`, `CourtRecords`, `Court`,
-`court.paused`, `--court`, stored field names and existing paths. Preserve original
+The original backfill kept technical identifiers, stored fields and paths.
+[Decision 0010](0010-emissary-role.md) extends naming to those interfaces. Preserve original
 attachments, private historical evidence, immutable source identities and required
 upstream attribution. Existing roles, authority, review gates and delivery rules
 are unchanged. This naming decision migrates no PISCES installation and grants no

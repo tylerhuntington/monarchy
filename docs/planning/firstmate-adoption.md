@@ -3,9 +3,9 @@
 Implementation epic: [#1](https://github.com/tylerhuntington/monarchy/issues/1).
 Milestone: [Qualification milestone](https://github.com/tylerhuntington/monarchy/milestone/1).
 
-The acceptance loop is request → assignment → worker event → Secretary triage →
-Queen decision → scoped answer → verified result. Queen, Secretary, and Workers
-remain the only standing roles. The Secretary maps to First Mate's supervision
+The acceptance loop is request → assignment → worker event → Emissary triage →
+Queen decision → scoped answer → verified result. Queen, Emissary, and Workers
+remain the only standing roles. The Emissary maps to First Mate's supervision
 branch, not to its independently managed secondmate homes.
 
 | Issue | Deliverable | Dependencies |
@@ -13,7 +13,7 @@ branch, not to its independently managed secondmate homes.
 | [#2](https://github.com/tylerhuntington/monarchy/issues/2) | Pinned upstream distribution and compatibility pilot | None |
 | [#3](https://github.com/tylerhuntington/monarchy/issues/3) | Durable events, decisions, operations, acknowledgements | #2 |
 | [#4](https://github.com/tylerhuntington/monarchy/issues/4) | Native Conductor transport | #3 |
-| [#5](https://github.com/tylerhuntington/monarchy/issues/5) | Bounded Secretary supervision and Queen inbox | #3, #4 |
+| [#5](https://github.com/tylerhuntington/monarchy/issues/5) | Bounded Emissary supervision and Queen inbox | #3, #4 |
 | [#6](https://github.com/tylerhuntington/monarchy/issues/6) | Twelve core skills and complete worker packages | #2 |
 | [#7](https://github.com/tylerhuntington/monarchy/issues/7) | Integrated failure qualification | #5, #6 |
 | [#8](https://github.com/tylerhuntington/monarchy/issues/8) | Native read-only Conductor qualification | #7 |

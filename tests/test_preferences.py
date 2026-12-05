@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from monarchy.records import CourtRecords, Conflict
+from monarchy.records import RoyaltyRecords, Conflict
 from monarchy.preferences import Preferences, read_source
 
 
@@ -27,8 +27,8 @@ class PreferenceTests(unittest.TestCase):
         self.sha = self.git('rev-parse', 'HEAD')
         self.git('update-ref', 'refs/remotes/origin/main', self.sha)
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
-        self.db = self.root / 'court.db'
-        self.records = CourtRecords(self.db)
+        self.db = self.root / 'royalty.db'
+        self.records = RoyaltyRecords(self.db)
         self.prefs = Preferences(self.records)
         self.owner = read_source(self.repo, self.sha, 'owner.json', 'owner')
         self.project = read_source(self.repo, self.sha, 'project.json', 'project')
@@ -64,7 +64,7 @@ class PreferenceTests(unittest.TestCase):
         pin = self.pin()
         (self.repo / 'owner.json').write_text('invalid new working bytes')
         self.records.close()
-        self.records = CourtRecords(self.db)
+        self.records = RoyaltyRecords(self.db)
         self.prefs = Preferences(self.records)
         view = self.prefs.show('example/project')
         self.assertFalse(view['held'])
@@ -96,20 +96,20 @@ class PreferenceTests(unittest.TestCase):
             self.assertTrue(self.prefs.show('example/project')['held'])
             with self.assertRaises(ValueError): self.prefs.require_current('example/project')
 
-    def test_pause_is_court_bound_and_persists(self):
+    def test_pause_is_royalty_bound_and_persists(self):
         self.pin()
-        self.prefs.override('court.paused', True, owner_message='owner-pause')
+        self.prefs.override('royalty.paused', True, owner_message='owner-pause')
         self.records.close()
-        self.records = CourtRecords(self.db)
+        self.records = RoyaltyRecords(self.db)
         self.prefs = Preferences(self.records)
-        self.assertTrue(self.prefs.show('example/project')['config']['court.paused']['value'])
-        with self.assertRaises(ValueError): self.prefs.override('court.paused', False, owner_message='unconfirmed-resume')
+        self.assertTrue(self.prefs.show('example/project')['config']['royalty.paused']['value'])
+        with self.assertRaises(ValueError): self.prefs.override('royalty.paused', False, owner_message='unconfirmed-resume')
         with self.assertRaises(ValueError): self.prefs.require_current('example/project')
 
-    def test_project_override_cannot_control_another_project_or_court(self):
+    def test_project_override_cannot_control_another_project_or_royalty(self):
         self.pin()
         with self.assertRaises(ValueError):
-            self.prefs.override('court.paused', True, owner_message='project-input', project='example/project')
+            self.prefs.override('royalty.paused', True, owner_message='project-input', project='example/project')
 
     def test_v1_migration_preserves_records_and_unknown_operations(self):
         task=self.records.create_task('t','example/project','worker',metadata={})
@@ -121,12 +121,12 @@ class PreferenceTests(unittest.TestCase):
         con=sqlite3.connect(self.db)
         con.execute('DROP TABLE pins'); con.execute('DROP TABLE overrides')
         con.execute('PRAGMA user_version=1'); con.close()
-        self.records=CourtRecords(self.db)
+        self.records=RoyaltyRecords(self.db)
         self.assertEqual(self.records.get_task('t'),task)
         self.assertEqual(self.records.get_operation('op')['state'],'unknown')
         self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0],7)
 
-    def test_new_project_cannot_restore_older_court_owner_without_box(self):
+    def test_new_project_cannot_restore_older_royalty_owner_without_box(self):
         self.pin()
         (self.repo / 'owner.json').write_text('{"voice.zone":"America/Los_Angeles","owner.slots":8}')
         self.git('commit','-am','New owner profile')
@@ -152,7 +152,7 @@ class PreferenceTests(unittest.TestCase):
 
     def test_restrictive_override_history_never_loses_restrictions(self):
         self.pin()
-        self.prefs.override('backlog.builder_cap',2,owner_message='court-limit')
+        self.prefs.override('backlog.builder_cap',2,owner_message='royalty-limit')
         self.prefs.override('backlog.builder_cap',5,owner_message='project-limit',project='example/project')
         self.prefs.override('archive.protected_workspaces',['scratch-a'],owner_message='protect-a')
         self.prefs.override('archive.protected_workspaces',['scratch-b'],owner_message='protect-b')
@@ -177,18 +177,18 @@ class PreferenceTests(unittest.TestCase):
         return self.records.create_task(data['task_id'],data['repository'],data['owner'],metadata=data['metadata'])
 
     def test_bound_profile_and_orders_accompany_dispatch(self):
-        from monarchy.supervision import Court
+        from monarchy.supervision import Royalty
         task=self.configured_task()
-        operation=Court(self.records).prepare_dispatch('work')
+        operation=Royalty(self.records).prepare_dispatch('work')
         self.assertEqual(task['metadata']['binding']['profile']['model'],'gpt-6-astra')
         self.assertIn('<!-- rule:',operation['request']['text'])
         self.assertTrue(operation['request']['text'].endswith('Original task'))
 
     def test_pause_between_preparation_and_admission_blocks_send_not_readback(self):
-        from monarchy.supervision import Court
+        from monarchy.supervision import Royalty
         self.configured_task()
-        operation=Court(self.records).prepare_dispatch('work')
-        self.prefs.override('court.paused',True,owner_message='pause-after-prepare')
+        operation=Royalty(self.records).prepare_dispatch('work')
+        self.prefs.override('royalty.paused',True,owner_message='pause-after-prepare')
         with self.assertRaises(ValueError):
             self.records.set_operation_state(operation['operation_id'],'in_flight',expected_state='prepared')
         self.assertEqual(self.records.get_operation(operation['operation_id'])['state'],'prepared')
@@ -237,7 +237,7 @@ class PreferenceTests(unittest.TestCase):
     def test_pause_before_adoption_blocks_legacy_admission(self):
         self.records.create_task('legacy','example/project','worker',metadata={})
         self.records.prepare_operation('legacy-op','legacy','send_message',{'generation':1})
-        self.prefs.override('court.paused',True,owner_message='pause-before-adoption')
+        self.prefs.override('royalty.paused',True,owner_message='pause-before-adoption')
         with self.assertRaises(ValueError):
             self.records.set_operation_state('legacy-op','in_flight',expected_state='prepared')
 

@@ -1,6 +1,6 @@
 # The royalty keep their receipts
 
-`monarchy.records.CourtRecords` keeps task assignments, incoming reports,
+`monarchy.records.RoyaltyRecords` keeps task assignments, incoming reports,
 decisions, results, and external-operation receipts in one private SQLite
 database. Schema upgrades retain existing records: version 2 adds configuration
 pins and restrictive overrides, versions 3 and 4 add prompt observations and
@@ -12,9 +12,9 @@ See [configuration custody](configuration.md). It uses only Python's standard li
 no agents, installs no hooks, and sends no messages.
 
 ```python
-from monarchy.records import CourtRecords
+from monarchy.records import RoyaltyRecords
 
-with CourtRecords("/private/court/records.sqlite3") as records:
+with RoyaltyRecords("/private/royalty/royalty.sqlite3") as records:
     task = records.create_task(
         "export-17", "example/project", "worker-4",
         metadata={"brief": "Fix the CSV export", "source": "full-source-revision"},
@@ -33,7 +33,7 @@ Keep this file outside the repository and in a private directory. New database
 files use mode `0600`; newly created parent directories use `0700`. An existing
 database with group or other permissions is rejected, as is a database symlink
 on platforms with `O_NOFOLLOW`. Existing directory permissions are not changed.
-Use one `CourtRecords` instance per thread or process.
+Use one `RoyaltyRecords` instance per thread or process.
 
 ## What survives a handoff
 
@@ -41,7 +41,7 @@ A task has one owner and a monotonically increasing assignment generation.
 `assign_task` compares the caller's expected generation before changing the
 owner. Old 00 agents cannot append new reports, and old claims cannot acknowledge
 reports after that change. An exact retry of an already recorded report remains
-harmless. Reassignment releases unfinished claims so the next Secretary can
+harmless. Reassignment releases unfinished claims so the next Emissary can
 read their events. It does not stop a native 00 agent or prove that its commands
 have stopped; the host must establish that before handing work over.
 
@@ -50,7 +50,7 @@ payload. Reusing an ID with different content raises `Conflict`. Claims contain
 an exact set of at most 100 events. Only the named actor can acknowledge members
 of that set. A later report is not swept up by an earlier acknowledgment.
 An active claim is returned again after restart until processed or released by
-reassignment. Stable logical actors such as `secretary` allow session succession;
+reassignment. The Emissary keeps the same logical actor ID, `secretary`, through succession;
 the host must bind the current session to that actor.
 
 Outcomes have their own stable IDs and explicit recipients. Presenting a batch
@@ -67,7 +67,7 @@ it does not authenticate their sender retroactively. Pending decisions acquire n
 answering authority. Revising the question creates a new
 pending revision, preserving the old answer without carrying its authority
 forward. An owner-message reference is evidence supplied by the caller, not
-proof of a human sender. The supervisor must verify the native source and bind
+proof of a human sender. The Emissary must verify the native source and bind
 the decision to the appropriate task generation.
 
 Replaying `open_decision` compares the original task and payload against revision

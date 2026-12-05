@@ -91,9 +91,9 @@ Verify your assignment generation, configuration pins and orders digest before
 writing. Use the selected skills and project's required review and delivery gates.
 
 <!-- rule:worker.report-route -->
-Send routine reports to the recorded Secretary route. Retain a failed delivery
+Send routine reports to the recorded Emissary route. Retain a failed delivery
 rather than guessing another recipient. Bring reserved questions through the
-Secretary and Queen; do not contact the owner or other people on your own.
+Emissary and Queen; do not contact the owner or other people on your own.
 
 <!-- rule:worker.review -->
 Prepare a full-source result with checks and evidence. Review independently when

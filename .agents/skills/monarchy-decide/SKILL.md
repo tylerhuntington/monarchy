@@ -1,6 +1,6 @@
 ---
 name: monarchy-decide
-description: Prepare, present and bind an owner decision to the exact task and question it resolves. Use for consequential choices or authority gaps; routine implementation choices belong with the 00 agent or Secretary.
+description: Prepare, present and bind an owner decision to the exact task and question it resolves. Use for consequential choices or authority gaps; routine implementation choices belong with the 00 agent or Emissary.
 ---
 
 # Monarchy Decide
@@ -28,7 +28,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-The Queen is the owner's decision interface. The Secretary can prepare packets but cannot invent or broaden an approval. No third-party contact, public naming, deployment or other controlled action follows unless the answer covers that exact action under project rules.
+The Queen is the owner's decision interface. The Emissary can prepare packets but cannot invent or broaden an approval. No third-party contact, public naming, deployment or other controlled action follows unless the answer covers that exact action under project rules.
 
 ## Failure and no-op
 

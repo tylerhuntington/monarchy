@@ -67,8 +67,8 @@ Keep the journal and request files in a private directory outside the repository
 Inspect categories and state before preparing a change:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db delegation categories example/project
-python3 -m monarchy --state /path/to/private/court.db delegation state example/project ci-rerun-at-approved-head
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation categories example/project
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation state example/project ci-rerun-at-approved-head
 ```
 
 A proposal file contains exactly `project`, `category`, `state`, and `precedents`:
@@ -87,28 +87,28 @@ Prepare the proposal, present its returned box, and record the actual owner
 confirmation through the existing `answer` command before applying it:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db delegation propose /path/to/private/proposal.json --owner-message TRUSTED_OWNER_REFERENCE
-python3 -m monarchy --state /path/to/private/court.db answer DECISION_ID /path/to/private/confirmation.json --revision 1 --owner-message TRUSTED_OWNER_ANSWER
-python3 -m monarchy --state /path/to/private/court.db delegation apply DECISION_ID
-python3 -m monarchy --state /path/to/private/court.db delegation revoke example/project ci-rerun-at-approved-head --owner-message TRUSTED_OWNER_REFERENCE
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation propose /path/to/private/proposal.json --owner-message TRUSTED_OWNER_REFERENCE
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 answer DECISION_ID /path/to/private/confirmation.json --revision 1 --owner-message TRUSTED_OWNER_ANSWER
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation apply DECISION_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation revoke example/project ci-rerun-at-approved-head --owner-message TRUSTED_OWNER_REFERENCE
 ```
 
 For a category follow-up, first prepare its single three-state box. After the
 owner chooses, save the exact state answer in a private file, record it, and apply:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db delegation followup OWNER_DECISION_ID --owner-message TRUSTED_OWNER_REFERENCE
-python3 -m monarchy --state /path/to/private/court.db answer FOLLOWUP_ID /path/to/private/state-answer.json --revision 1 --owner-message TRUSTED_OWNER_ANSWER
-python3 -m monarchy --state /path/to/private/court.db delegation apply FOLLOWUP_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation followup OWNER_DECISION_ID --owner-message TRUSTED_OWNER_REFERENCE
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 answer FOLLOWUP_ID /path/to/private/state-answer.json --revision 1 --owner-message TRUSTED_OWNER_ANSWER
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation apply FOLLOWUP_ID
 ```
 
 To record a delegated answer, use a qualifying grant and the exact pending
 decision revision. Internal approval additionally requires a fresh full head:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db delegation answer DECISION_ID /path/to/private/answer.json --revision 1 --grant-id GRANT_ID --current-head FULL_HEAD
-python3 -m monarchy --state /path/to/private/court.db prepare-answer DECISION_ID --current-head FULL_HEAD
-python3 -m monarchy --state /path/to/private/court.db deliver OPERATION_ID --current-head FULL_HEAD
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 delegation answer DECISION_ID /path/to/private/answer.json --revision 1 --grant-id GRANT_ID --current-head FULL_HEAD
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 prepare-answer DECISION_ID --current-head FULL_HEAD
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 deliver OPERATION_ID --current-head FULL_HEAD
 ```
 
 `--current-head` is required for internal approval at both preparation and

@@ -8,7 +8,7 @@ judgment, and blockers they cannot resolve within your instructions.
 
 Start with the outcome you want. Ask for progress in the same thread. Change
 priorities there too. The Queen keeps the overall request in view and delegates
-the work through the Secretary.
+the work through the Emissary.
 
 You shouldn't need to find the right 00 Agent, forward a review, or explain the
 same decision in several tabs. The Queen is responsible for carrying your
@@ -36,15 +36,13 @@ linked so you can read it without turning every update into a technical report.
 records the assignment, gathers the decisions that need you, and returns the
 outcome. She delegates project code changes and their review.
 
-**The Secretary** runs routine coordination. It tracks assignments, follows up
-on blockers, arranges independent reviews, and manages handoffs. It sends the
-Queen important decisions and outcomes, rather than forwarding every status event.
-
-The Secretary keeps the task records current and brings decisions to the Queen
-when they need the user's attention.
+**The Emissary** is the Queen’s assistant. The Emissary assigns work, follows up
+on blockers, arranges independent reviews, and manages handoffs. The Queen gets
+checked results, decisions that need your judgment or permission, and status when
+you ask. The Emissary handles the routine follow-up.
 
 **00 Agents** build, investigate, and review in isolated task workspaces. Each gets
-a brief and a completion condition. They report through the Secretary instead
+a brief and a completion condition. They report through the Emissary instead
 of asking you to coordinate with the next agent.
 
 ## Follow one request
@@ -79,6 +77,6 @@ up decisions and checked results without a stream of routine messages. The
 [twelve skills](skills.md) guide the royalty through that work.
 
 Each runtime command exits after a bounded pass. The separate
-[observer](observer.md) reads session and PR changes. An active Secretary still
+[observer](observer.md) reads session and PR changes. An active Emissary still
 arranges the next check; see [the limits](limits.md) before relying on unattended
 operation.

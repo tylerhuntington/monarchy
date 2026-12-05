@@ -1,6 +1,6 @@
 # Skills for the royalty
 
-The Queen takes the request. The Secretary keeps the work moving. 00 Agents do the
+The Queen takes the request. The Emissary keeps the work moving. 00 Agents do the
 work. Skills give each of them a repeatable way to handle the moments where
 coordination tends to fall apart.
 
@@ -60,7 +60,7 @@ or claim a local draft was persisted.
 
 Only dispatch, steering and other explicitly authorized steps can change live
 work. A 00 agent package carries the brief's authority references; it cannot grant
-new authority itself. 00 Agents report through the Secretary, and the Queen keeps
+new authority itself. 00 Agents report through the Emissary, and the Queen keeps
 the owner's conversation in one place.
 
 ## Pack a 00 agent's bag
@@ -167,7 +167,7 @@ informed the distinction between an event, a handling outcome, a delivered
 question and an answer. These skills are written for Monarchy; they do not copy
 First Mate's home-directory helpers or assume its runtime is installed.
 
-Monarchy keeps Queen, Secretary and 00 Agents. The point of the royalty is fewer
+Monarchy keeps Queen, Emissary and 00 Agents. The point of the royalty is fewer
 conversations for you to manage. The paperwork should earn its place.
 
 [firstmate-skills]: https://github.com/kunchenguid/firstmate/tree/427056c4181c41074ad24f051f79919330df0fa5/.agents/skills

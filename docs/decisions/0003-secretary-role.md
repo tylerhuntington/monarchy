@@ -1,13 +1,13 @@
 # 0003: Secretary Role
 
-Status: Accepted
+Status: Superseded by [0010: The Queen’s Emissary](0010-emissary-role.md)
 Pacific date: 2026-11-15
 
 ## Decision
 
 The owner chose **Secretary** as the coordination role's name and requested
-consistent use throughout Monarchy's documentation and code. Use `secretary` in
-filenames and technical references, including `roles/secretary.md`.
+consistent use throughout Monarchy's documentation and code. The original
+role path was `roles/secretary.md`.
 
 The Secretary keeps task records, coordinates assignments and reviews, and
 brings decisions to the Queen. The user continues to work through the Queen's
@@ -21,5 +21,4 @@ not rename or migrate the separate PISCES installation.
 
 ## Consequences
 
-Current instructions, guides, templates, and earlier decision text use the same
-name. Git history remains intact.
+This name was used in the instructions, guides and templates before decision 0010.

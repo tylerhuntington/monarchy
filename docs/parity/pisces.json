@@ -14,7 +14,7 @@
   {
     "source": "preference.single-owner-conversation",
     "class": "rule",
-    "value": "Keep owner interaction with the Queen and routine coordination with the Secretary; hold forwards during an owner box.",
+    "value": "Keep owner interaction with the Queen and routine coordination with the Emissary; hold forwards during an owner box.",
     "target": "rule:coordination.owner-channel"
   },
   {

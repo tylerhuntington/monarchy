@@ -38,7 +38,7 @@ configuration decisions. No policy described here activates itself.
 
 Capture the [operating model](../planning/continuous-backlog.md) as a target for
 implementation and qualification. The Queen remains the owner interface, the
-Secretary coordinates the work, and builders/reviewers are 00 Agent assignments.
+Emissary coordinates the work, and builders/reviewers are 00 Agent assignments.
 
 Keep source and evidence identity through review, presentation, answer and
 delivery. Owner judgment, delegated authority, technical review, merge and

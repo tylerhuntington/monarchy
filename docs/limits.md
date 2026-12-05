@@ -1,17 +1,17 @@
 # What This Version Does
 
 Monarchy supplies role instructions, twelve core skills, and an opt-in runtime for
-the royalty. You still need an active Secretary to coordinate the work. Installing
+the royalty. You still need an active Emissary to coordinate the work. Installing
 the package starts no agents, hooks, or background service.
 
 | Included | Boundary |
 | --- | --- |
-| Queen, Secretary, and 00 Agent instructions | Agents must follow them; they are not access controls. |
+| Queen, Emissary, and 00 Agent instructions | Agents must follow them; they are not access controls. |
 | Twelve core skills and checked 00 agent packages | Package tests check integrity and contracts; model-driven skill scenarios remain unrun. |
 | Private SQLite records for tasks, reports, decisions, and outcomes | Survive local process restarts; host-loss recovery needs a separate backup or durable volume. |
 | Assignment generations and operation admission | Fence stale writes through the record API; do not stop native sessions or subprocesses. |
 | Conductor message delivery and native report ingestion | Require explicit commands and verified membership of the royalty; do not authenticate new owner authority. |
-| Queen and Secretary pull inboxes and explicit bounded forwards | Presenting a result does not acknowledge it. Forwarding requires a known prompt state and qualified opt-in hooks. |
+| Queen and Emissary pull inboxes and explicit bounded forwards | Presenting a result does not acknowledge it. Forwarding requires a known prompt state and qualified opt-in hooks. |
 | Durable owner controls | Widening controls require exact answered proposals; handoff records intent only. |
 | Category grants and actual answer provenance | Owner-confirmed scope, revocation and current evidence checks; no native owner authentication or GitHub approval/merge action. |
 | Durable cadence checks, receipts and builder census | Bounded due/wait passes; roster and observations come from trusted adapters, not the builder cap. |
@@ -30,7 +30,7 @@ The [cadence](cadence.md) wait prepares a durable wake intent; it does not prove
 the host woke a session or complete the underlying check. Its Claude re-arm
 snippet is explicitly opt-in and has no native qualification claim. A timeout
 ends that bounded wait. Pause, Stop and configuration drift hold new action;
-Queen prompt holds and owner absence preserve internal Secretary supervision.
+Queen prompt holds and owner absence preserve internal Emissary supervision.
 Repair limits reach agents through standing orders; the runtime does not execute
 or count arbitrary repair commands.
 

@@ -71,7 +71,7 @@ Run each command from a clean committed Monarchy checkout. Replace all uppercase
 placeholders with actual values; a commit is a full 40- or 64-hex object ID.
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db config founding \
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 config founding \
   --owner-repo /path/to/private/profile --owner-commit OWNER_COMMIT \
   --project-repo /path/to/project --project-commit PROJECT_COMMIT
 ```
@@ -84,7 +84,7 @@ human identity. After an actual answer, save `{"accept":true}` or
 command with the returned decision ID and revision:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db answer DECISION_ID \
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 answer DECISION_ID \
   /path/to/private/answer.json --revision REVISION --owner-message TRUSTED_OWNER_MESSAGE
 ```
 
@@ -96,12 +96,12 @@ do not authenticate hostile processes sharing the operating-system account.
 After both exact proposals are accepted, record the approved source pins:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db config pin \
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 config pin \
   --owner-repo /path/to/private/profile --owner-commit OWNER_COMMIT \
   --project-repo /path/to/project --project-commit PROJECT_COMMIT \
   --owner-message TRUSTED_PIN_APPROVAL
-python3 -m monarchy --state /path/to/private/court.db config show --project example/project
-python3 -m monarchy --state /path/to/private/court.db orders worker --project example/project
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 config show --project example/project
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 orders worker --project example/project
 ```
 
 Pins retain exact source bytes, commit/blob identities, SHA-256, toolkit revision,
@@ -156,10 +156,10 @@ from these settings.
 ## Restrictive overrides
 
 Configuration files admit only allowlisted restrictions. For example, save
-`{"court.paused":true}` to a private file, then:
+`{"royalty.paused":true}` to a private file, then:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db config override court.paused \
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 config override royalty.paused \
   /path/to/private/pause.json --owner-message TRUSTED_OWNER_MESSAGE
 ```
 

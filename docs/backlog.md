@@ -6,7 +6,7 @@ configuration defaults. Loading them starts no work. A grant authorizes tracked
 work within its project scope through preparation and review; it does not authorize merge,
 production, spending, contact with people or other reserved actions.
 
-The Secretary runs bounded reads and explicit dispatch commands. No scheduler
+The Emissary runs bounded reads and explicit dispatch commands. No scheduler
 is installed, and a completed command does not keep supervision alive. See
 [cadence](cadence.md) for bounded observation and waiting, and the
 [design input](planning/continuous-backlog.md) for the wider target model.
@@ -73,7 +73,7 @@ is capped at one MiB; normalized snapshots and candidates must fit the record
 layer's sixty-four-KiB payload bound. A truncated relationship is not complete.
 
 `select(snapshot, effective_config, classifications)` chooses the next eligible
-item within that bounded window and returns per-item holds. The trusted Secretary
+item within that bounded window and returns per-item holds. The trusted Emissary
 supplies the window; the result makes no whole-repository completeness claim.
 The configured default order
 is open PRs, wanted parked PRs, priority epics, user-reported bugs, other bugs,
@@ -207,7 +207,7 @@ measurement snapshot. Present merged PRs per day, CI cost, review latency and
 sign-off queue size, with their time window and sources. Missing telemetry is
 unknown, not zero. A synthetic test clock is not a completed native trial.
 
-Activation schedules one durable Secretary `backlog-review` check at the actual
+Activation schedules one durable Emissary `backlog-review` check at the actual
 activation time plus the frozen review interval. Bounded `due` and `wait` passes
 retain that obligation; grant changes and normal admission holds remain visible.
 Preparing the review box can complete this check only with

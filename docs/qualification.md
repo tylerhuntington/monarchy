@@ -1,6 +1,6 @@
 # What the royalty have proved
 
-Monarchy's integration suite follows a request through the Secretary and back to
+Monarchy's integration suite follows a request through the Emissary and back to
 the Queen. It uses the real SQLite record layer, the real Conductor adapter and
 the real supervision code. A fixture supplies native CLI responses so the tests
 can drop a reply or kill a process at the awkward moment.
@@ -19,7 +19,7 @@ binding. From there it exercises:
 1. Prepare a dispatch without sending it, then deliver it through the adapter.
 2. Read the matching native message back and retain its original identifiers.
 3. Ingest a 00 agent report from a different workspace using native sender identity.
-4. Let the Secretary handle routine progress quietly and save a decision for the
+4. Let the Emissary handle routine progress quietly and save a decision for the
    Queen when the 00 agent needs a choice.
 5. Restart the runtime, reopen the same pending presentation, record the owner's
    answer and prepare its delivery as a separate obligation.
@@ -78,7 +78,7 @@ The regression tests were written before their corresponding fixes. In the
 first assembled run, the full roundtrip passed, while three tests exposed gaps:
 an undelivered answer did not block verification, a superseded answer could
 still be sent, and a revision change during preflight did not fence the send.
-Keep those cases when changing either the supervisor or the record layer.
+Keep those cases when changing either the supervision code or the record layer.
 
 ## What comes from First Mate
 

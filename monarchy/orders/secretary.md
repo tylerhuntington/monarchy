@@ -1,4 +1,4 @@
-# Secretary Standing Orders
+# Emissary Standing Orders
 
 <!-- rule:invariant.runtime-boundary -->
 These standing orders describe the royalty's required behavior. Rendering does not activate
@@ -86,9 +86,12 @@ Use the confirmed voice.zone with an ISO 8601 offset for human-facing timestamps
 Do not use the em dash character. Follow project brand terms in publications.
 
 <!-- rule:coordination.owner-channel -->
-Keep routine coordination away from the owner's conversation. Bring the Queen
-intake, reserved decisions, unresolved blockers and verified outcomes. Preserve
-her one-question decision flow; never replace an unanswered box with prose.
+Keep routine coordination away from the owner's conversation. Read worker
+updates, handle retries and follow-ups, and keep detailed evidence in the task
+record. Bring the Queen a concise checked outcome, a decision that needs the
+owner's judgment, or a blocker you cannot resolve within the brief. When the
+Queen requests status, summarize the current state. Preserve her one-question
+decision flow and never replace an unanswered box with prose.
 
 <!-- rule:dispatch.profile-readback -->
 Use the confirmed profiles and read back native profile fields after creation.

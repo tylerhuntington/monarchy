@@ -4,12 +4,12 @@ import hashlib
 import json
 import uuid
 
-from .config import KEYS, load
+from .config import KEYS, canonical_key, load
 from .preferences import Preferences, accepted, digest
-from .records import Conflict, RecordError, _identifier, _now, _payload
+from .records import Conflict, RecordError, _identifier, _now, _payload, system_task_ids
 
 
-RESTRICTIONS = {'pause': 'court.paused', 'stop': 'court.stopped', 'away': 'court.away'}
+RESTRICTIONS = {'pause': 'royalty.paused', 'stop': 'royalty.stopped', 'away': 'royalty.away'}
 WIDENING = frozenset({'resume', 'model', 'handoff'})
 MAX_HISTORY = 10000
 EMPTY_CHECKPOINT = {'sequence': 0, 'sha256': hashlib.sha256(b'').hexdigest()}
@@ -36,11 +36,13 @@ def _request(verb, payload):
     return request
 
 
-def _effects(verb, request):
+def _effects(verb, request, *, legacy=False):
+    restrictions = ({key: name.replace('royalty.', 'court.', 1) for key, name in RESTRICTIONS.items()}
+                    if legacy else RESTRICTIONS)
     if verb in RESTRICTIONS:
-        return {'set': {RESTRICTIONS[verb]: True}}
+        return {'set': {restrictions[verb]: True}}
     if verb == 'resume':
-        return {'clear': list(RESTRICTIONS.values())}
+        return {'clear': list(restrictions.values())}
     return {verb: copy.deepcopy(request)}
 
 
@@ -97,7 +99,7 @@ def _checked_proposal(row):
                 or type(payload['pins']) is not str or len(payload['pins']) != 64):
             raise ValueError()
         expected = _proposal(verb, request, payload['request_owner_message'], checkpoint, payload['pins'])
-        if (_payload(payload) != _payload(expected) or row['task_id'] != 'court.control'
+        if (_payload(payload) != _payload(expected) or row['task_id'] not in system_task_ids('control')
                 or row['decision_id'] != 'control.' + digest(expected) or row['revision'] != 1):
             raise ValueError()
     except (KeyError, TypeError, ValueError) as exc:
@@ -124,7 +126,8 @@ def _checked_receipt(records, row, receipt, checkpoint):
         if verb not in set(RESTRICTIONS) | WIDENING or row['project'] != '':
             raise ValueError()
         if (receipt['command_id'] != _command_id(receipt['request_owner_message'])
-                or digest(receipt['effects']) != digest(_effects(verb, request))
+                or digest(receipt['effects']) not in (digest(_effects(verb, request)),
+                                                      digest(_effects(verb, request, legacy=True)))
                 or digest(receipt['promotion']) != digest(_promotion(verb, request))
                 or digest(receipt['checkpoint']) != digest(checkpoint)):
             raise ValueError()
@@ -167,7 +170,7 @@ def fold_overrides(records, project=''):
             if _payload(value) != row['value']:
                 raise ValueError()
             _identifier(row['owner_message'], 'owner_message')
-            key = row['setting']
+            key = canonical_key(row['setting'])
             if key == 'control.command':
                 if set(value) != {'control'}:
                     raise ValueError()
@@ -177,9 +180,9 @@ def fold_overrides(records, project=''):
                 receipts[receipt['command_id']] = {'state': 'applied', 'sequence': row['sequence'],
                                                    'receipt': receipt}
                 effect = receipt['effects']
-                config.update(effect.get('set', {}))
+                config.update({canonical_key(k): v for k, v in effect.get('set', {}).items()})
                 for setting in effect.get('clear', []):
-                    config.pop(setting, None)
+                    config.pop(canonical_key(setting), None)
                 if 'model' in effect:
                     model = effect['model']
                     models[model['role']] = {'profile': model['profile'], 'decision': receipt['decision']}
@@ -217,8 +220,8 @@ class Controls:
                 raise Conflict('owner message already has a different control')
             return existing, state
         rows = self.records._connection.execute(
-            'SELECT * FROM decisions WHERE task_id=? AND revision=1 LIMIT ?',
-            ('court.control', MAX_HISTORY + 1)).fetchall()
+            'SELECT * FROM decisions WHERE task_id IN (?, ?) AND revision=1 LIMIT ?',
+            (*system_task_ids('control'), MAX_HISTORY + 1)).fetchall()
         if len(rows) > MAX_HISTORY:
             raise RecordError('control decision history exceeds its read bound')
         for row in rows:
@@ -270,12 +273,12 @@ class Controls:
                 view = Preferences(self.records).show(latest['project'])
                 line_limit = view['config']['voice.max_lines']['value']
                 held = view['held']
-            mode = ('stopped' if overrides.get('court.stopped') else 'paused' if overrides.get('court.paused')
+            mode = ('stopped' if overrides.get('royalty.stopped') else 'paused' if overrides.get('royalty.paused')
                     else 'no pause or stop recorded')
             if held:
                 mode += '; configuration held'
             lines = ['Royalty controls: ' + mode + '.',
-                    'Owner away: ' + ('yes.' if overrides.get('court.away') else 'no.'),
+                    'Owner away: ' + ('yes.' if overrides.get('royalty.away') else 'no.'),
                     'Pending decisions: ' + str(len(pending)) + (' or more.' if len(pending) == 100 else '.'),
                     'Recorded tasks: ' + str(len(tasks)) + (' or more.' if len(tasks) == 100 else '.'),
                     'Controls record intent; native work remains separately governed.']
@@ -292,17 +295,10 @@ class Controls:
             proposal = _proposal(verb, request, owner_message, state['checkpoint'], _pins(self.records))
             decision_id = 'control.' + digest(proposal)
             now = _now()
-            self.records._connection.execute(
-                'INSERT OR IGNORE INTO tasks(task_id,repository,owner,generation,metadata,created_at,updated_at) '
-                'VALUES(?,?,?,?,?,?,?)', ('court.control', 'monarchy/court', 'queen', 1,
-                                        _payload({'kind': 'owner-controls'}), now, now))
-            task = self.records.get_task('court.control')
-            if (task['repository'], task['owner'], task['generation'], task['metadata']) != (
-                    'monarchy/court', 'queen', 1, {'kind': 'owner-controls'}):
-                raise Conflict('owner control task identity changed')
+            task_id = self.records._system_task('control', 'owner-controls')
             self.records._connection.execute(
                 'INSERT INTO decisions(decision_id,revision,task_id,payload,state,created_at) VALUES(?,?,?,?,?,?)',
-                (decision_id, 1, 'court.control', _payload(proposal), 'pending', now))
+                (decision_id, 1, task_id, _payload(proposal), 'pending', now))
             return self.records.get_decision(decision_id)
 
     def apply(self, decision_id):

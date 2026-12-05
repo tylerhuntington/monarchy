@@ -5,6 +5,7 @@ import hashlib
 import json
 from zoneinfo import ZoneInfo
 
+from .records import routing_metadata, system_task_ids
 from .records import (Conflict, RecordError, StaleGeneration, _generation, _identifier,
                       _now, _payload, _limit, _offset, _REPOSITORY)
 from .config import ConfigError
@@ -115,7 +116,7 @@ class Cadence:
         config = self._config(project)
         # Restrictive transient controls gate admission, without changing the
         # schedule identity when an owner later resumes the same configuration.
-        values = {k:v for k,v in config.items() if not k.startswith('court.')}
+        values = {k:v for k,v in config.items() if not k.startswith('royalty.')}
         pin = self.records.latest_pin(project)['pin_id'] if self.records.has_pins() else None
         return hashlib.sha256(_payload({'pin':pin,'config':values}).encode()).hexdigest()
 
@@ -132,7 +133,7 @@ class Cadence:
             if Preferences(self.records).show(check['project'])['held']:
                 reasons.append('configuration-drift')
         for key in ('paused', 'stopped'):
-            if config['court.' + key]['value']:
+            if config['royalty.' + key]['value']:
                 reasons.append('royalty-' + key)
         if check['task_id']:
             task = self.records.get_task(check['task_id'])
@@ -162,7 +163,7 @@ class Cadence:
         return reasons
 
     def _route(self, project, global_scope=False):
-        rows=self.db.execute("SELECT metadata FROM tasks WHERE task_id NOT LIKE 'court.%' "
+        rows=self.db.execute("SELECT metadata FROM tasks WHERE task_id NOT LIKE 'royalty.%' AND task_id NOT LIKE 'court.%' "
             + ('' if global_scope else 'AND repository=? ') + 'LIMIT 1001',
             () if global_scope else (project,)).fetchall()
         if len(rows)>1000:
@@ -182,7 +183,7 @@ class Cadence:
         zone=config['voice.zone']['value']
         if not self.records.has_pins() or not zone:
             reasons.append('unconfirmed-timezone')
-        if config['court.away']['value']:
+        if config['royalty.away']['value']:
             reasons.append('owner-away')
         queen=self._route(check['project'],check['payload'].get('global_scope',False))
         if not queen or queen!=check['payload'].get('queen_session'):
@@ -229,7 +230,7 @@ class Cadence:
         for away in (False,True):
             for layers in (['defaults'],['overrides']):
                 candidate = copy.deepcopy(config)
-                candidate['court.away'] = {'value':away,'layers':layers,'why':{}}
+                candidate['royalty.away'] = {'value':away,'layers':layers,'why':{}}
                 variants.append(render(role,candidate)['sha256'])
         return meta.get('orders_sha256') in variants
 
@@ -322,7 +323,7 @@ class Cadence:
                     raise RecordError('backlog review check requires one exact retained review box')
                 decision=self.records.get_decision(receipt['decision_id'])
                 body=decision['payload']
-                if (decision['task_id']!='court.backlog-review' or decision['revision']!=1
+                if (decision['task_id'] not in system_task_ids('backlog-review') or decision['revision']!=1
                         or body.get('kind')!='backlog.review' or body.get('grant_id')!=check['payload']['grant_id']
                         or body.get('project')!=check['project']
                         or body.get('window',{}).get('start')!=check['payload']['activated_at']
@@ -357,7 +358,7 @@ class Cadence:
                 if (operation['kind'] != 'send_message' or operation['state'] != 'confirmed' or not operation['result']
                         or request.get('binding') != task['metadata'].get('binding')
                         or not request.get('binding', {}).get('session_id')
-                        or request.get('sender_session_id') != task['metadata'].get('secretary_binding',{}).get('session_id')
+                        or request.get('sender_session_id') != routing_metadata(task['metadata']).get('emissary_binding',{}).get('session_id')
                         or request.get('text') != '[steer] ' + action + '\nDeadline: ' + deadline
                         or not timestamp(check['due_at']) <= timestamp(operation['updated_at']) <= timestamp(at)
                         or timestamp(deadline) <= timestamp(at)):
@@ -518,7 +519,7 @@ class Cadence:
 
     def _decision_project(self, decision):
         task=self.records.get_task(decision['task_id'])
-        if not task['task_id'].startswith('court.'):
+        if not task['task_id'].startswith(('royalty.', 'court.')):
             return task['repository']
         project=decision['payload'].get('project')
         return project if type(project) is str and _REPOSITORY.fullmatch(project) else None
@@ -585,7 +586,7 @@ class Cadence:
         if project is not None and (type(project) is not str or not _REPOSITORY.fullmatch(project)):
             raise RecordError('cadence project must be a repository identity')
         with self.records._transaction():
-            rows = self.db.execute("SELECT * FROM tasks WHERE task_id NOT LIKE 'court.%' ORDER BY task_id LIMIT 1001").fetchall()
+            rows = self.db.execute("SELECT * FROM tasks WHERE task_id NOT LIKE 'royalty.%' AND task_id NOT LIKE 'court.%' ORDER BY task_id LIMIT 1001").fetchall()
             if len(rows) > 1000:
                 raise RecordError('cadence task census exceeds this bounded pass')
             for row in rows:
@@ -611,12 +612,12 @@ class Cadence:
         tasks = self.db.execute('SELECT * FROM tasks WHERE repository=? ORDER BY task_id LIMIT 1001',
                                 (check['project'],)).fetchall()
         if len(tasks) > 1000:
-            raise RecordError('Secretary roster exceeds this bounded pass')
+            raise RecordError('Emissary roster exceeds this bounded pass')
         relevant = [self.records._decode(row) for row in tasks
                     if check['task_id'] is None or row['task_id'] == check['task_id']]
-        if not relevant or any(task['metadata'].get('secretary_binding', {}).get('session_id') != session
+        if not relevant or any(routing_metadata(task['metadata']).get('emissary_binding', {}).get('session_id') != session
                                for task in relevant):
-            raise Conflict('cadence notice requires the current registered Secretary')
+            raise Conflict('cadence notice requires the current registered Emissary')
         if any(not self._task_current(task,self._config(task['repository'])) for task in relevant):
             raise Conflict('cadence notice requires current task configuration custody')
 

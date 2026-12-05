@@ -18,14 +18,14 @@ import uuid
 import zipfile
 
 from monarchy.conductor import ConductorTransport, TransportError, report_text
-from monarchy.records import CourtRecords, Conflict
+from monarchy.records import RoyaltyRecords, Conflict
 from monarchy.skills import build_package, inspect_package
-from monarchy.supervision import Court
+from monarchy.supervision import Royalty
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "qualify-export"
-COURT = "qualification-court"
+ROYALTY = "qualification-royalty"
 WORKSPACE = "11111111-1111-4111-8111-111111111111"
 WORKER = "22222222-2222-4222-8222-222222222222"
 SECRETARY_WORKSPACE = "33333333-3333-4333-8333-333333333333"
@@ -48,7 +48,7 @@ def sha(data):
 
 
 class NativeFixture:
-    """A file-backed subprocess.run-compatible Conductor boundary, not a Court stub."""
+    """A file-backed subprocess.run-compatible Conductor boundary, not a Royalty stub."""
 
     def __init__(self, path, *, crash_after_send=False):
         self.path = Path(path)
@@ -99,7 +99,7 @@ class NativeFixture:
         report.update(extra)
         if source is not None:
             report["source_revision"] = source
-        envelope = {"version": 1, "kind": "monarchy.report", "court_id": COURT,
+        envelope = {"version": 1, "kind": "monarchy.report", "royalty_id": ROYALTY,
                     "task_id": TASK, "attempt_id": str(generation),
                     "report_id": stable_id("report:" + label), "sender_session_id": WORKER,
                     "recipient_session_id": SECRETARY, "report": report}
@@ -162,20 +162,20 @@ class NativeFixture:
         return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
 
 
-class CourtQualificationTests(unittest.TestCase):
+class RoyaltyQualificationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)
-        self.database = self.directory / "court.sqlite3"
+        self.database = self.directory / "royalty.sqlite3"
         self.native_path = self.directory / "native.json"
         self.native = NativeFixture(self.native_path)
-        self.records = CourtRecords(self.database)
-        self.court = Court(self.records, ConductorTransport(self.native))
+        self.records = RoyaltyRecords(self.database)
+        self.royalty = Royalty(self.records, ConductorTransport(self.native))
         self.records.create_task(TASK, "example/project", WORKER, metadata={
             "execution_mode": "read-only",
             "authority_ref": "trusted-fixture-owner:request-1",
             "brief": "Investigate the export failure. Return a verified review of the exact source revision.",
-            "court_id": COURT, "binding": WORKER_BINDING,
+            "royalty_id": ROYALTY, "binding": WORKER_BINDING,
             "secretary_binding": SECRETARY_BINDING,
         })
 
@@ -188,70 +188,70 @@ class CourtQualificationTests(unittest.TestCase):
         if self.records is not None:
             self.records.close()
         self.native = NativeFixture(self.native_path)
-        self.records = CourtRecords(self.database)
-        self.court = Court(self.records, ConductorTransport(self.native))
+        self.records = RoyaltyRecords(self.database)
+        self.royalty = Royalty(self.records, ConductorTransport(self.native))
 
     def ingest_report(self, label, status, **extra):
         event_id = self.native.worker_report(label, status, **extra)
-        self.court.ingest(TASK, event_id)
+        self.royalty.ingest(TASK, event_id)
         return event_id
 
     def verify(self, source=SOURCE, observed=SOURCE):
-        return self.court.verify(TASK, source_revision=source, observed_revision=observed,
+        return self.royalty.verify(TASK, source_revision=source, observed_revision=observed,
                                  reviewer="independent-fixture-reviewer",
                                  evidence={"checks": [{"command": "isolated fixture check",
                                                        "result": "passed", "source_revision": source}]})
 
     def test_request_dispatch_decision_answer_and_verified_result_survive_restart(self):
-        dispatch = self.court.prepare_dispatch(TASK)
+        dispatch = self.royalty.prepare_dispatch(TASK)
         self.assertEqual(dispatch["state"], "prepared")
         self.assertEqual(self.native.load()["mutations"], [])
-        self.assertEqual(self.court.deliver(dispatch["operation_id"])["state"], "confirmed")
+        self.assertEqual(self.royalty.deliver(dispatch["operation_id"])["state"], "confirmed")
 
         self.ingest_report("routine", "progress", routine=True)
-        self.assertEqual(self.court.tick(TASK)["consumed"], 1)
-        self.assertIsNone(self.court.inbox())
+        self.assertEqual(self.royalty.tick(TASK)["consumed"], 1)
+        self.assertIsNone(self.royalty.inbox())
         self.ingest_report("choice", "decision", question="Should archived rows be included?",
                            recommendation="Keep the original scope.")
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         decision = self.records.list_decisions(task_id=TASK, state="pending")[0]
-        presented = self.court.inbox()
+        presented = self.royalty.inbox()
         self.assertEqual(presented["outcomes"][0]["payload"]["decision_id"], decision["decision_id"])
 
         self.restart()
-        self.assertEqual(self.court.inbox()["presentation_id"], presented["presentation_id"])
-        self.assertEqual(self.court.status(TASK)["next_action"], "owner_decision")
-        answer = self.court.answer(decision["decision_id"], {"text": "Keep the original scope."},
+        self.assertEqual(self.royalty.inbox()["presentation_id"], presented["presentation_id"])
+        self.assertEqual(self.royalty.status(TASK)["next_action"], "owner_decision")
+        answer = self.royalty.answer(decision["decision_id"], {"text": "Keep the original scope."},
                                    expected_revision=decision["revision"],
                                    owner_message="trusted-fixture-owner:answer-1")
         self.assertEqual(answer["state"], "answered")
-        delivery = self.court.prepare_answer(decision["decision_id"])
-        self.assertEqual(self.court.status(TASK)["next_action"], "deliver_prepared_operation")
+        delivery = self.royalty.prepare_answer(decision["decision_id"])
+        self.assertEqual(self.royalty.status(TASK)["next_action"], "deliver_prepared_operation")
         self.records.process_outcomes(presented["presentation_id"], "queen", presented["outcome_ids"])
 
         self.restart()
-        self.assertEqual(self.court.deliver(delivery["operation_id"])["state"], "confirmed")
+        self.assertEqual(self.royalty.deliver(delivery["operation_id"])["state"], "confirmed")
         self.ingest_report("finished", "complete", source=SOURCE)
-        self.court.tick(TASK)
-        self.assertEqual(self.court.status(TASK)["next_action"], "verify_result")
-        self.assertFalse(self.court.status(TASK)["complete"])
+        self.royalty.tick(TASK)
+        self.assertEqual(self.royalty.status(TASK)["next_action"], "verify_result")
+        self.assertFalse(self.royalty.status(TASK)["complete"])
         outcome = self.verify()
 
         self.restart()
-        self.assertTrue(self.court.status(TASK)["complete"])
-        final_presentation = self.court.inbox()
+        self.assertTrue(self.royalty.status(TASK)["complete"])
+        final_presentation = self.royalty.inbox()
         self.assertEqual(final_presentation["outcome_ids"], [outcome["outcome_id"]])
         self.assertEqual(final_presentation["outcomes"][0]["payload"]["source_revision"], SOURCE)
         self.assertEqual(len(self.native.load()["mutations"]), 2)
         self.records.process_outcomes(final_presentation["presentation_id"], "queen",
                                       final_presentation["outcome_ids"])
         self.restart()
-        self.assertIsNone(self.court.inbox())
+        self.assertIsNone(self.royalty.inbox())
         self.assertEqual(self.records.get_decision(decision["decision_id"])["owner_message"],
                          "trusted-fixture-owner:answer-1")
 
     def test_process_death_after_native_acceptance_reconciles_without_resending(self):
-        dispatch = self.court.prepare_dispatch(TASK)
+        dispatch = self.royalty.prepare_dispatch(TASK)
         self.records.close()
         self.records = None
         environment = dict(os.environ)
@@ -265,126 +265,126 @@ class CourtQualificationTests(unittest.TestCase):
         recovered = self.records.get_operation(dispatch["operation_id"])
         self.assertEqual(recovered["state"], "in_flight")
         self.assertEqual(len(self.native.load()["mutations"]), 1)
-        confirmed = self.court.deliver(dispatch["operation_id"])
+        confirmed = self.royalty.deliver(dispatch["operation_id"])
         self.assertEqual(confirmed["state"], "confirmed")
         self.assertEqual(confirmed["result"]["message_id"], dispatch["request"]["message_id"])
         self.assertEqual(len(self.native.load()["mutations"]), 1)
         self.assertFalse(any(call[0][2:4] == ["message", "create"] for call in self.native.calls))
 
     def test_unknown_send_survives_restart_and_later_readback_without_resend(self):
-        dispatch = self.court.prepare_dispatch(TASK)
+        dispatch = self.royalty.prepare_dispatch(TASK)
         self.native.configure(timeout_after_send=True, hide_messages=True)
-        self.assertEqual(self.court.deliver(dispatch["operation_id"])["state"], "unknown")
-        self.assertEqual(self.court.status(TASK)["next_action"], "reconcile_delivery")
+        self.assertEqual(self.royalty.deliver(dispatch["operation_id"])["state"], "unknown")
+        self.assertEqual(self.royalty.status(TASK)["next_action"], "reconcile_delivery")
         self.restart()
-        self.assertEqual(self.court.deliver(dispatch["operation_id"])["state"], "unknown")
+        self.assertEqual(self.royalty.deliver(dispatch["operation_id"])["state"], "unknown")
         self.native.configure(hide_messages=False)
-        self.assertEqual(self.court.deliver(dispatch["operation_id"])["state"], "confirmed")
+        self.assertEqual(self.royalty.deliver(dispatch["operation_id"])["state"], "confirmed")
         self.assertEqual(len(self.native.load()["mutations"]), 1)
 
     def test_lost_doorbell_and_repeated_presentation_leave_the_decision_pending(self):
         self.ingest_report("lost-doorbell", "decision", question="Which supported option?")
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         # No Queen read or notification occurs. Only the durable outcome exists.
         self.restart()
-        first = self.court.inbox()
+        first = self.royalty.inbox()
         self.assertEqual(len(first["outcomes"]), 1)
         self.assertIsNone(first["outcomes"][0]["processed_at"])
         self.restart()
-        again = self.court.inbox()
+        again = self.royalty.inbox()
         self.assertEqual(again["presentation_id"], first["presentation_id"])
         self.assertEqual(len(self.records.list_decisions(task_id=TASK, state="pending")), 1)
-        self.assertEqual(self.court.notification_policy("unknown"), "hold")
-        self.assertEqual(self.court.notification_policy("open"), "hold")
+        self.assertEqual(self.royalty.notification_policy("unknown"), "hold")
+        self.assertEqual(self.royalty.notification_policy("open"), "hold")
         self.assertEqual(self.native.load()["mutations"], [])
 
     def test_native_report_replay_creates_one_durable_decision_and_outcome(self):
         event_id = self.ingest_report("replay", "decision", question="Keep the current scope?")
-        self.court.ingest(TASK, event_id)
-        self.court.tick(TASK)
+        self.royalty.ingest(TASK, event_id)
+        self.royalty.tick(TASK)
         self.restart()
-        self.court.ingest(TASK, event_id)
-        self.assertEqual(self.court.tick(TASK)["consumed"], 0)
+        self.royalty.ingest(TASK, event_id)
+        self.assertEqual(self.royalty.tick(TASK)["consumed"], 0)
         self.assertEqual(len(self.records.list_events(task_id=TASK)), 1)
         self.assertEqual(len(self.records.list_decisions(task_id=TASK)), 1)
         self.assertEqual(len(self.records.list_outcomes(task_id=TASK)), 1)
 
     def test_old_review_cannot_qualify_a_later_source_or_different_completion(self):
         self.ingest_report("first-source", "complete", source=SOURCE)
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         with self.assertRaises(Conflict):
             self.verify(source=SOURCE, observed=LATER_SOURCE)
         with self.assertRaises(Conflict):
             self.verify(source=LATER_SOURCE, observed=LATER_SOURCE)
-        self.assertFalse(self.court.status(TASK)["complete"])
-        self.assertIsNone(self.court.inbox())
+        self.assertFalse(self.royalty.status(TASK)["complete"])
+        self.assertIsNone(self.royalty.inbox())
         self.ingest_report("later-source", "complete", source=LATER_SOURCE)
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         with self.assertRaises(Conflict):
             self.verify(source=SOURCE, observed=LATER_SOURCE)
         self.verify(source=LATER_SOURCE, observed=LATER_SOURCE)
-        self.assertTrue(self.court.status(TASK)["complete"])
+        self.assertTrue(self.royalty.status(TASK)["complete"])
 
     def test_completion_and_presentation_ack_do_not_erase_an_unanswered_decision(self):
         self.ingest_report("unanswered", "decision", question="Is the expanded scope authorized?")
         self.ingest_report("premature-done", "complete", source=SOURCE)
-        self.court.tick(TASK)
-        shown = self.court.inbox()
+        self.royalty.tick(TASK)
+        shown = self.royalty.inbox()
         self.records.process_outcomes(shown["presentation_id"], "queen", shown["outcome_ids"])
         self.restart()
-        self.assertIsNone(self.court.inbox())
+        self.assertIsNone(self.royalty.inbox())
         self.assertEqual(len(self.records.list_decisions(task_id=TASK, state="pending")), 1)
-        self.assertEqual(self.court.status(TASK)["next_action"], "owner_decision")
+        self.assertEqual(self.royalty.status(TASK)["next_action"], "owner_decision")
         with self.assertRaises(Conflict):
             self.verify()
-        self.assertFalse(self.court.status(TASK)["complete"])
+        self.assertFalse(self.royalty.status(TASK)["complete"])
 
     def test_recorded_answer_is_still_an_obligation_until_delivery_is_prepared_and_confirmed(self):
         self.ingest_report("answer-obligation", "decision", question="Keep the original scope?")
         self.ingest_report("done-before-answer-delivery", "complete", source=SOURCE)
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         decision = self.records.list_decisions(task_id=TASK, state="pending")[0]
-        self.court.answer(decision["decision_id"], {"text": "Keep the original scope."},
+        self.royalty.answer(decision["decision_id"], {"text": "Keep the original scope."},
                           expected_revision=decision["revision"],
                           owner_message="trusted-fixture-owner:undelivered-answer")
         self.restart()
-        self.assertNotEqual(self.court.status(TASK)["next_action"], "verify_result")
+        self.assertNotEqual(self.royalty.status(TASK)["next_action"], "verify_result")
         with self.assertRaises(Conflict):
             self.verify()
-        delivery = self.court.prepare_answer(decision["decision_id"])
+        delivery = self.royalty.prepare_answer(decision["decision_id"])
         with self.assertRaises(Conflict):
             self.verify()
-        self.court.deliver(delivery["operation_id"])
+        self.royalty.deliver(delivery["operation_id"])
         self.verify()
-        self.assertTrue(self.court.status(TASK)["complete"])
+        self.assertTrue(self.royalty.status(TASK)["complete"])
 
     def test_prepared_answer_cannot_send_after_its_question_was_superseded(self):
         self.ingest_report("superseded", "decision", question="Choose the original option?")
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         decision = self.records.list_decisions(task_id=TASK, state="pending")[0]
-        self.court.answer(decision["decision_id"], {"text": "Yes, the original option."},
+        self.royalty.answer(decision["decision_id"], {"text": "Yes, the original option."},
                           expected_revision=decision["revision"],
                           owner_message="trusted-fixture-owner:superseded-answer")
-        old_delivery = self.court.prepare_answer(decision["decision_id"])
+        old_delivery = self.royalty.prepare_answer(decision["decision_id"])
         revised = self.records.revise_decision(
             decision["decision_id"], {**decision["payload"], "question": "A materially different choice?"},
             expected_revision=decision["revision"])
-        self.court.answer(revised["decision_id"], {"text": "Use the new option."},
+        self.royalty.answer(revised["decision_id"], {"text": "Use the new option."},
                           expected_revision=revised["revision"],
                           owner_message="trusted-fixture-owner:new-answer")
         self.restart()
         with self.assertRaises(Conflict):
-            self.court.deliver(old_delivery["operation_id"])
+            self.royalty.deliver(old_delivery["operation_id"])
         self.assertEqual(self.native.load()["mutations"], [])
 
     def test_decision_revision_change_during_native_preflight_blocks_send_admission(self):
         self.ingest_report("revision-race", "decision", question="The original question?")
-        self.court.tick(TASK)
+        self.royalty.tick(TASK)
         decision = self.records.list_decisions(task_id=TASK, state="pending")[0]
-        self.court.answer(decision["decision_id"], {"text": "The original answer."},
+        self.royalty.answer(decision["decision_id"], {"text": "The original answer."},
                           expected_revision=decision["revision"],
                           owner_message="trusted-fixture-owner:racing-answer")
-        delivery = self.court.prepare_answer(decision["decision_id"])
+        delivery = self.royalty.prepare_answer(decision["decision_id"])
         changed = []
         def race(argv, **kwargs):
             response = self.native(argv, **kwargs)
@@ -393,9 +393,9 @@ class CourtQualificationTests(unittest.TestCase):
                     decision["decision_id"], {**decision["payload"], "question": "A replacement question?"},
                     expected_revision=decision["revision"]))
             return response
-        self.court.transport = ConductorTransport(race)
+        self.royalty.transport = ConductorTransport(race)
         with self.assertRaises(Conflict):
-            self.court.deliver(delivery["operation_id"])
+            self.royalty.deliver(delivery["operation_id"])
         self.assertEqual(len(changed), 1)
         self.assertEqual(self.native.load()["mutations"], [])
 
@@ -405,11 +405,11 @@ class CourtQualificationTests(unittest.TestCase):
             raise OSError("injected failure after durable outcome")
         self.records.ack_events = failed_ack
         with self.assertRaises(OSError):
-            self.court.tick(TASK)
+            self.royalty.tick(TASK)
         self.assertEqual(len(self.records.list_outcomes(task_id=TASK)), 1)
         self.assertEqual(len(self.records.list_events(task_id=TASK, processed=False)), 1)
         self.restart()
-        self.assertEqual(self.court.tick(TASK)["consumed"], 1)
+        self.assertEqual(self.royalty.tick(TASK)["consumed"], 1)
         self.assertEqual(len(self.records.list_outcomes(task_id=TASK)), 1)
         self.assertEqual(len(self.records.list_decisions(task_id=TASK)), 1)
         self.assertEqual(self.records.list_events(task_id=TASK, processed=False), [])
@@ -420,9 +420,9 @@ class CourtQualificationTests(unittest.TestCase):
         self.records.assign_task(TASK, WORKER, expected_generation=task["generation"],
                                  metadata=task["metadata"])
         with self.assertRaises(TransportError):
-            self.court.ingest(TASK, old_event)
+            self.royalty.ingest(TASK, old_event)
         self.assertEqual(self.records.list_events(task_id=TASK), [])
-        self.assertIsNone(self.court.inbox())
+        self.assertIsNone(self.royalty.inbox())
 
     def test_selected_skills_and_project_policy_survive_a_separate_worker_checkout(self):
         source = self.directory / "skill-source"
@@ -456,8 +456,8 @@ class CourtQualificationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--crash-after-native-send":
-        records = CourtRecords(sys.argv[2])
+        records = RoyaltyRecords(sys.argv[2])
         runner = NativeFixture(sys.argv[3], crash_after_send=True)
-        Court(records, ConductorTransport(runner)).deliver(sys.argv[4])
+        Royalty(records, ConductorTransport(runner)).deliver(sys.argv[4])
         raise SystemExit("fixture failed to reach its crash point")
     unittest.main()

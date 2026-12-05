@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from monarchy.delegation import Delegation, TAXONOMY, STATES, PERMITTED_ACTIONS
 from monarchy.config import NEVER_DELEGABLE
-from monarchy.records import CourtRecords, Conflict, RecordError
-from monarchy.supervision import Court
+from monarchy.records import RoyaltyRecords, Conflict, RecordError
+from monarchy.supervision import Royalty
 
 
 PROJECT = 'example/project'
@@ -26,7 +26,7 @@ class DelegationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'royalty.db'
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.delegation = Delegation(self.records)
         self.records.create_task('task', PROJECT, WORKER, metadata={
             'binding': BINDING, 'execution_mode': 'writer',
@@ -109,7 +109,7 @@ class DelegationTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.records.answer_decision('target', {'accept': True}, expected_revision=1,
                                          owner_message='pretend-owner')
-        with CourtRecords(self.path) as reopened:
+        with RoyaltyRecords(self.path) as reopened:
             self.assertEqual(reopened.get_decision('target'), row)
 
     def test_action_answer_precedent_risk_and_scope_must_match(self):
@@ -189,7 +189,7 @@ class DelegationTests(unittest.TestCase):
         grant = self.grant()
         self.target()
         self.delegation.answer('target', {'accept': True}, expected_revision=1, grant_id=grant['grant_id'])
-        operation = Court(self.records).prepare_answer('target')
+        operation = Royalty(self.records).prepare_answer('target')
         message = json.loads(operation['request']['text'])
         self.assertEqual(message['answered_by'], 'grant:' + grant['grant_id'])
         self.assertIsNone(message['owner_message'])
@@ -201,11 +201,11 @@ class DelegationTests(unittest.TestCase):
     def test_uncertain_relay_reconciles_after_revoke(self):
         # The CI continuation is delivered to a writer with already reserved
         # custody, separately from the category grant tested below.
-        Court(self.records).prepare_dispatch('task')
+        Royalty(self.records).prepare_dispatch('task')
         grant = self.grant()
         self.target()
         self.delegation.answer('target', {'accept': True}, expected_revision=1, grant_id=grant['grant_id'])
-        operation = Court(self.records).prepare_answer('target')
+        operation = Royalty(self.records).prepare_answer('target')
         self.records.set_operation_state(operation['operation_id'], 'in_flight', expected_state='prepared')
         self.records.set_operation_state(operation['operation_id'], 'unknown', expected_state='in_flight')
         self.delegation.revoke(PROJECT, CATEGORY, owner_message='revoke-after-uncertain')
@@ -308,15 +308,15 @@ class DelegationTests(unittest.TestCase):
 
     def test_existing_owner_relay_survives_added_provenance_without_new_identity(self):
         self.precedent()
-        court = Court(self.records)
-        operation = court.prepare_answer('precedent')
+        royalty = Royalty(self.records)
+        operation = royalty.prepare_answer('precedent')
         request = operation['request']
         message = json.loads(request['text'])
         self.assertEqual(message.pop('answered_by'), 'owner')
         request['text'] = json.dumps(message, sort_keys=True)
         self.records._connection.execute('UPDATE operations SET request=? WHERE operation_id=?',
             (json.dumps(request, sort_keys=True, separators=(',', ':')), operation['operation_id']))
-        self.assertEqual(court.prepare_answer('precedent')['request'], request)
+        self.assertEqual(royalty.prepare_answer('precedent')['request'], request)
 
     def test_answer_and_revocation_are_serialized(self):
         grant = self.grant()
@@ -324,7 +324,7 @@ class DelegationTests(unittest.TestCase):
         barrier, errors = threading.Barrier(2), []
         def revoke():
             try:
-                with CourtRecords(self.path) as other:
+                with RoyaltyRecords(self.path) as other:
                     barrier.wait()
                     Delegation(other).revoke(PROJECT, CATEGORY, owner_message='racing-revoke')
             except Exception as error:
@@ -341,7 +341,7 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(self.delegation.state(PROJECT, CATEGORY)['state'], 'ask')
         if self.records.get_decision('target')['state'] == 'answered':
-            with self.assertRaises(Conflict): Court(self.records).prepare_answer('target')
+            with self.assertRaises(Conflict): Royalty(self.records).prepare_answer('target')
 
     def test_v4_owner_provenance_migrates_without_relabeling_pending_decisions(self):
         original = self.precedent()
@@ -369,7 +369,7 @@ class DelegationTests(unittest.TestCase):
                             (identity, 1, 'task', '{}', state, '{"accept":true}', owner_ref,
                              '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'))
             old.execute('PRAGMA user_version=4')
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.assertEqual(self.records.get_decision('precedent')['answered_by'], 'owner')
         self.assertEqual(self.records.get_decision('precedent')['answer'], original['answer'])
         self.assertIsNone(self.records.get_decision('target')['answered_by'])

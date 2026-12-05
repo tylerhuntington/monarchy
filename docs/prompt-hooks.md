@@ -19,7 +19,7 @@ from monarchy.prompt_hooks import settings_snippet
 
 print(json.dumps(settings_snippet(
     Path('bin/monarchy-prompt-hook.py').resolve(),
-    '/absolute/path/to/court.sqlite',
+    '/absolute/path/to/royalty.sqlite3',
 ), indent=2))
 PY
 ```
@@ -125,7 +125,7 @@ no force-close or automatic ambiguous-state repair command. The
 
 Use scratch royalty records with explicit authority for its sessions and local settings.
 Verify the current-holder identity, then open a real AskUserQuestion and observe
-that a Secretary forward holds. Answer it and verify that the matching close
+that an Emissary forward holds. Answer it and verify that the matching close
 permits the held forward. Also cancel a question, verify the indefinite hold,
 reopen the unanswered decision with a fresh ID, and answer it before verifying
 release. Exercise a stale prompt ID,

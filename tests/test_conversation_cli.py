@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from monarchy.records import CourtRecords
+from monarchy.records import RoyaltyRecords
 from monarchy.conversation import Conversation, prompt_policy
 from monarchy.prompt_hooks import CONDUCTOR_CANCELLED, run_hook
 
@@ -21,7 +21,7 @@ class ConversationCLITests(unittest.TestCase):
     def test_prompt_observation_survives_independent_cli_processes(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / 'royalty.db'
-            with CourtRecords(state) as records:
+            with RoyaltyRecords(state) as records:
                 records.create_task('task', 'example/project', 'worker', metadata={
                     'queen_binding': {'session_id': SESSION}})
             for action, expected in [('open', 'open'), ('close', 'closed'), ('unknown', 'unknown')]:
@@ -36,7 +36,7 @@ class ConversationCLITests(unittest.TestCase):
     def test_native_cancel_reopen_and_answer_survive_real_hook_cli_processes(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / 'royalty.db'
-            with CourtRecords(state) as records:
+            with RoyaltyRecords(state) as records:
                 records.create_task('task', 'example/project', 'worker', metadata={
                     'queen_binding': {'session_id': SESSION}})
             env = {'CONDUCTOR_SESSION_ID': SESSION, 'MONARCHY_STATE': str(state)}
@@ -51,7 +51,7 @@ class ConversationCLITests(unittest.TestCase):
                 data.update(hook_event_name=event, tool_use_id=prompt_id,
                             tool_response=[{'type': 'text', 'text': response}])
                 self.assertEqual(run_hook(json.dumps(data).encode(), env), 0)
-                with CourtRecords(state) as records:
+                with RoyaltyRecords(state) as records:
                     observation = Conversation(records).status(SESSION)
                     self.assertEqual((observation['state'], observation['reason']), expected)
                     self.assertEqual(prompt_policy(observation),
@@ -96,8 +96,8 @@ class ConversationCLITests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             result = self.run_cli('--state', state, 'control', 'apply', decision['decision_id'])
             self.assertEqual(result.returncode, 0, result.stderr)
-            with CourtRecords(state) as records:
-                self.assertFalse(records.config_overrides().get('court.paused'))
+            with RoyaltyRecords(state) as records:
+                self.assertFalse(records.config_overrides().get('royalty.paused'))
 
     def test_cli_document_rejects_duplicate_and_nonfinite_members(self):
         from monarchy.__main__ import document

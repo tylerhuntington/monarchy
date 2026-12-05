@@ -17,7 +17,7 @@ from monarchy.prompt_hooks import HookError, MAX_INPUT_BYTES, lint_box, main, ru
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENV = {'CONDUCTOR_SESSION_ID': 'session-fixture', 'MONARCHY_STATE': '/tmp/court-fixture.sqlite'}
+ENV = {'CONDUCTOR_SESSION_ID': 'session-fixture', 'MONARCHY_STATE': '/tmp/royalty-fixture.sqlite'}
 QUESTION = {'question': 'Which path should proceed?', 'header': 'Path', 'multiSelect': False,
             'options': [{'label': 'Continue (Recommended)', 'description': 'Continue the task.'},
                         {'label': 'Hold', 'description': 'Keep the task held.'}]}
@@ -373,7 +373,7 @@ class PromptHookTests(unittest.TestCase):
 
     def test_snippet_quotes_paths_and_never_installs_settings(self):
         script = "/tmp/tool's folder/$(touch marker)`code`/hook.py"
-        state = "/tmp/court's folder/$(touch marker)`data`.sqlite"
+        state = "/tmp/royalty's folder/$(touch marker)`data`.sqlite"
         snippet = settings_snippet(script, state)
         self.assertEqual(set(snippet), {'hooks'})
         self.assertEqual(set(snippet['hooks']), {'PreToolUse', 'PostToolUse', 'PostToolUseFailure'})

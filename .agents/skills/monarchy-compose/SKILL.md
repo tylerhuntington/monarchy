@@ -28,7 +28,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-The Queen approves the work graph within the owner's request; a Secretary may draft it. Planning does not grant delivery, infrastructure, outreach or cross-project authority. Project approval rules still gate the corresponding steps.
+The Queen approves the work graph within the owner's request; an Emissary may draft it. Planning does not grant delivery, infrastructure, outreach or cross-project authority. Project approval rules still gate the corresponding steps.
 
 ## Failure and no-op
 

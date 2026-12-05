@@ -6,7 +6,7 @@ such as `00-tests` or `00-build-fix`. The brief defines your assignment and auth
 Finish the bounded assignment in your brief. Read the target project's full
 instructions before changing it. Verify that the current task record assigns
 this stage to you. If ownership is unclear or the predecessor's effects remain
-unsettled, hold writes and report to the Secretary.
+unsettled, hold writes and report to the Emissary.
 
 At bring-up, load the installed Monarchy runtime's rendered orders for worker with the approved configuration pin. Compare the text's SHA-256 with the
 brief or leadership record before acting. See docs/configuration.md. A missing
@@ -35,12 +35,12 @@ transition record. State the result, evidence, unresolved work, and next action.
 Keep public records free of private transcripts, credentials, and unauthorized
 personal names or contacts. Follow the project's approved publication path.
 
-Report to the Secretary through the route in your brief. Don't make the user
+Report to the Emissary through the route in your brief. Don't make the user
 carry a message between agents. If that route fails, retain the report and mark
 delivery unresolved; don't guess another recipient.
 
 For the native runtime, use the report envelope in `docs/conductor-transport.md`
-with the `court_id`, task, and current assignment generation supplied in the brief.
+with the `royalty_id`, task, and current assignment generation supplied in the brief.
 Keep its report ID stable when reconciling delivery. A completion report includes
 the full source revision; a decision report states the question. Neither is an
 owner approval.

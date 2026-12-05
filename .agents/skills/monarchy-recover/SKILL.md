@@ -17,7 +17,7 @@ description: Diagnose a lost 00 agent, stale claim, stuck wake or uncertain exte
 2. Reconcile each attempted external write by its operation identity and observable result before retrying. A timeout is not evidence that nothing happened.
 3. Check writer custody independently of lease expiry. Use the supported runtime to establish whether old work is stopped or safely isolated. Keep a replacement from touching conflicting resources until this is known.
 4. Choose the smallest authorized repair: resume the existing 00 agent, redeliver an unacknowledged item, renew a valid claim, adopt settled output, or prepare a successor handoff. Use project-native recovery procedures and shared retry limits.
-5. Perform one bounded recovery action, then read back its effect. On repeated identical failures, stop that retry sequence and bring a concrete blocker or decision to the Queen through the Secretary.
+5. Perform one bounded recovery action, then read back its effect. On repeated identical failures, stop that retry sequence and bring a concrete blocker or decision to the Queen through the Emissary.
 6. Save the diagnosis, action, evidence and next check. Do not close open owner decisions or claim completion as a side effect of recovery.
 
 ## Output
@@ -28,7 +28,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-Recovery uses the original task's authority and existing retry limits. It does not grant destructive cleanup, new infrastructure, production access or contact with people. A Secretary can coordinate repairs within its assignment; consequential new choices go to the Queen.
+Recovery uses the original task's authority and existing retry limits. It does not grant destructive cleanup, new infrastructure, production access or contact with people. An Emissary can coordinate repairs within its assignment; consequential new choices go to the Queen.
 
 ## Failure and no-op
 

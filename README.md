@@ -8,11 +8,11 @@ throne for sign-off. Simplicity and hierarchy keep order in the kingdom. Once th
 ## Talk to the Queen
 
 Tell the Queen what you want done, ask about work in flight, or change direction on something you kicked off hours ago. Nothing is off limits. Queen's got you. Her
-Secretary keeps the 00 agents moving and takes care of the follow-ups.
+Emissary keeps the 00 agents moving and takes care of the follow-ups.
 
 - **Ask in one chat.** New requests and follow-ups all go to the Queen. She
   keeps track of what you've asked for as the work moves between agents.
-- **Leave the legwork to the royalty.** The Secretary assigns tasks, follows up
+- **Leave the legwork to the royalty.** The Emissary assigns tasks, follows up
   when 00 agents get stuck, and gets their work reviewed. The royalty pass along
   the context each agent needs.
 - **Make the decisions that matter.** When a decision needs your judgment or
@@ -29,7 +29,7 @@ You can still peek into the other sessions whenever you like.
 | Role | What they do |
 | --- | --- |
 | Queen | Takes your requests, keeps the goal in view, and brings back results and decisions. |
-| Secretary | Assigns tasks, checks progress, arranges reviews, and manages handoffs. |
+| [Emissary](roles/emissary.md) | Acts as the Queen’s assistant, assigning tasks, following up, arranging independent reviews, and managing handoffs. |
 | 00 Agents | Write code, investigate problems, and review changes, each with an assignment and a separate workspace. |
 
 Each 00 Agent gets a name that says what it does: `00-tests`, `00-docs`,
@@ -73,7 +73,7 @@ work, handling decisions, and passing the crown. 00 Agents carry the skills and
 project instructions they need in a checked package.
 
 The [opt-in runtime](docs/runtime.md) keeps assignments, reports, decisions, and
-delivery receipts in one private journal. The Secretary takes a bounded pass
+delivery receipts in one private journal. The Emissary takes a bounded pass
 through incoming reports; the Queen reads the decisions and checked results in
 her inbox. Explicit delivery commands send work to Conductor sessions. Nothing
 starts when you clone the repo, and no background service keeps the royalty running.

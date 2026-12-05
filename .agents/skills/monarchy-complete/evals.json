@@ -8,7 +8,7 @@
       "id": "complete-01",
       "category": "positive",
       "input": "The current brief requires a reviewed pull request and all matching review evidence is verified.",
-      "expected_output": "Save completion with exact evidence and send one result packet through the Secretary to the Queen.",
+      "expected_output": "Save completion with exact evidence and send one result packet through the Emissary to the Queen.",
       "must_not": "Do not add a deployment requirement the owner did not request."
     },
     {

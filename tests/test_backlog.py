@@ -5,9 +5,9 @@ import tempfile
 import unittest
 
 from monarchy.backlog import Backlog
-from monarchy.records import CourtRecords, Conflict
+from monarchy.records import RoyaltyRecords, Conflict
 from monarchy.preferences import Preferences
-from monarchy.supervision import Court
+from monarchy.supervision import Royalty
 from monarchy.records import RecordError
 
 PROJECT = 'example/project'
@@ -21,7 +21,7 @@ class BacklogTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)/'royalty.db'
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.addCleanup(self.records.close)
         self.backlog = Backlog(self.records)
 
@@ -70,7 +70,7 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(active['state'],'active')
         self.assertEqual(active['payload']['references'],REFERENCES)
         self.assertEqual(active['payload']['builder_cap'],1)
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             self.assertEqual(Backlog(other).state(PROJECT),active)
             self.assertEqual(Backlog(other).apply(proposal['decision_id']),active)
         self.assertEqual(self.backlog.state('example/other')['state'],'inactive')
@@ -93,14 +93,14 @@ class BacklogTests(unittest.TestCase):
         self.records.answer_decision(proposal['decision_id'],{'accept':True},expected_revision=1,owner_message='owner-yes')
         grant=self.backlog.apply(proposal['decision_id'])
         prefs=Preferences(self.records)
-        prefs.override('court.away',True,owner_message='away')
+        prefs.override('royalty.away',True,owner_message='away')
         self.assertEqual(self.backlog.state(PROJECT)['held_reasons'],[])
-        prefs.override('court.paused',True,owner_message='pause')
-        self.assertIn('court.paused',self.backlog.state(PROJECT)['held_reasons'])
+        prefs.override('royalty.paused',True,owner_message='pause')
+        self.assertIn('royalty.paused',self.backlog.state(PROJECT)['held_reasons'])
         revoked=self.backlog.revoke(PROJECT,owner_message='revoke')
         self.assertEqual(revoked['state'],'revoked')
         self.assertEqual(revoked['grant_id'],grant['grant_id'])
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             self.assertEqual(Backlog(other).state(PROJECT),revoked)
             self.assertEqual(Backlog(other).apply(proposal['decision_id'])['state'],'revoked')
 
@@ -117,12 +117,12 @@ class BacklogTests(unittest.TestCase):
     def test_all_writer_dispatches_reserve_canonical_branch_before_native_effect(self):
         self.writer('one','work/item')
         self.writer('two','refs/heads/work/item',3,repository='Example/Project')
-        first=Court(self.records).prepare_dispatch('one')
+        first=Royalty(self.records).prepare_dispatch('one')
         self.assertEqual(first['request']['writer_branch'],{'repository':PROJECT,'ref':'refs/heads/work/item'})
-        self.assertEqual(Court(self.records).prepare_dispatch('one'),first)
-        with self.assertRaises(Conflict):Court(self.records).prepare_dispatch('two')
-        with CourtRecords(self.path) as other:
-            with self.assertRaises(Conflict):Court(other).prepare_dispatch('two')
+        self.assertEqual(Royalty(self.records).prepare_dispatch('one'),first)
+        with self.assertRaises(Conflict):Royalty(self.records).prepare_dispatch('two')
+        with RoyaltyRecords(self.path) as other:
+            with self.assertRaises(Conflict):Royalty(other).prepare_dispatch('two')
         self.assertEqual(self.records.get_operation(first['operation_id'])['state'],'prepared')
 
     def test_generic_worker_message_cannot_bypass_explicit_mode_and_writer_reservation(self):
@@ -141,7 +141,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_worker_message_cannot_replace_the_confirmed_profile_or_target_binding(self):
         task=self.writer('writer','work/item')
-        Court(self.records).prepare_dispatch('writer')
+        Royalty(self.records).prepare_dispatch('writer')
         bad=dict(task['metadata']['binding'],profile={})
         self.records.prepare_operation('profile-bypass','writer','send_message',
             {'generation':1,'binding':bad,'text':'Continue'})
@@ -152,8 +152,8 @@ class BacklogTests(unittest.TestCase):
         Preferences(self.records).override('backlog.builder_cap',1,project=PROJECT,owner_message='limit')
         self.writer('one','work/one')
         self.writer('two','work/two',3,repository='EXAMPLE/PROJECT')
-        Court(self.records).prepare_dispatch('one')
-        with self.assertRaises(Conflict):Court(self.records).prepare_dispatch('two')
+        Royalty(self.records).prepare_dispatch('one')
+        with self.assertRaises(Conflict):Royalty(self.records).prepare_dispatch('two')
         proposal=self.backlog.propose('EXAMPLE/PROJECT',REFERENCES,owner_message='activation',builder_cap=1)
         self.records.answer_decision(proposal['decision_id'],{'accept':True},expected_revision=1,owner_message='owner-yes')
         grant=self.backlog.apply(proposal['decision_id'])
@@ -170,7 +170,7 @@ class BacklogTests(unittest.TestCase):
     def test_prepared_cancellation_releases_exact_branch_and_prevents_late_send(self):
         self.writer('one','work/item')
         self.writer('two','work/item',3)
-        operation=Court(self.records).prepare_dispatch('one')
+        operation=Royalty(self.records).prepare_dispatch('one')
         reservation_id=operation['request']['reservation_id']
         with self.assertRaises(Conflict):self.records.assign_task('one','replacement',expected_generation=1)
         released=self.backlog.release(reservation_id,'cancel-1',
@@ -179,7 +179,7 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(self.records.get_operation(operation['operation_id'])['state'],'failed')
         with self.assertRaises(Conflict):
             self.records.set_operation_state(operation['operation_id'],'in_flight',expected_state='prepared')
-        self.assertEqual(Court(self.records).prepare_dispatch('two')['state'],'prepared')
+        self.assertEqual(Royalty(self.records).prepare_dispatch('two')['state'],'prepared')
 
     def test_actual_selected_candidate_needs_fresh_receipt_and_current_grant_at_admission(self):
         grant=self.activate()
@@ -282,7 +282,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_stopped_process_evidence_releases_only_after_uncertain_delivery_is_reconciled(self):
         task=self.writer('one','work/item')
-        operation=Court(self.records).prepare_dispatch('one')
+        operation=Royalty(self.records).prepare_dispatch('one')
         self.records.set_operation_state(operation['operation_id'],'in_flight',expected_state='prepared')
         self.records.set_operation_state(operation['operation_id'],'unknown',expected_state='in_flight')
         self.custody(task,operation)
@@ -291,7 +291,7 @@ class BacklogTests(unittest.TestCase):
         self.records.set_operation_state(operation['operation_id'],'confirmed',expected_state='unknown')
         self.assertEqual(self.backlog.release(operation['request']['reservation_id'],'release',receipt)['state'],'released')
         self.writer('two','work/item',3)
-        self.assertEqual(Court(self.records).prepare_dispatch('two')['state'],'prepared')
+        self.assertEqual(Royalty(self.records).prepare_dispatch('two')['state'],'prepared')
 
     def test_v6_unknown_writer_history_is_preserved_and_holds_new_project_writers(self):
         self.records.create_task('legacy',PROJECT,'legacy-session')
@@ -305,18 +305,18 @@ class BacklogTests(unittest.TestCase):
             db.execute('DROP TABLE dispatch_reservations')
             db.execute('DROP TABLE backlog_events')
             db.execute('PRAGMA user_version=6')
-        self.records=CourtRecords(self.path)
+        self.records=RoyaltyRecords(self.path)
         self.addCleanup(self.records.close)
         self.backlog=Backlog(self.records)
         self.assertEqual(self.records.get_operation('old-launch'),old)
         self.writer('new','work/new')
-        with self.assertRaises(Conflict):Court(self.records).prepare_dispatch('new')
+        with self.assertRaises(Conflict):Royalty(self.records).prepare_dispatch('new')
         held=self.records._connection.execute("SELECT * FROM dispatch_reservations WHERE state='held'").fetchall()
         self.assertEqual(len(held),1)
         self.assertEqual(held[0]['legacy'],1)
         self.records.set_operation_state('old-launch','confirmed',expected_state='unknown')
-        with self.assertRaises(Conflict):Court(self.records).prepare_dispatch('new')
-        with CourtRecords(self.path) as reopened:
+        with self.assertRaises(Conflict):Royalty(self.records).prepare_dispatch('new')
+        with RoyaltyRecords(self.path) as reopened:
             self.assertEqual(reopened._connection.execute('SELECT count(*) FROM dispatch_reservations').fetchone()[0],1)
 
     def test_other_assignment_activity_in_same_native_session_interrupts_idle_pull(self):
@@ -332,7 +332,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_stop_receipt_before_later_admitted_steer_cannot_release_writer(self):
         task=self.writer('one','work/item')
-        operation=Court(self.records).prepare_dispatch('one')
+        operation=Royalty(self.records).prepare_dispatch('one')
         self.records.set_operation_state(operation['operation_id'],'in_flight',expected_state='prepared')
         self.records.set_operation_state(operation['operation_id'],'confirmed',expected_state='in_flight')
         self.records.prepare_operation('later-steer','one','send_message',
@@ -346,7 +346,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_same_session_read_only_activity_after_stop_proof_holds_release(self):
         task=self.writer('one','work/item')
-        operation=Court(self.records).prepare_dispatch('one')
+        operation=Royalty(self.records).prepare_dispatch('one')
         self.records.set_operation_state(operation['operation_id'],'in_flight',expected_state='prepared')
         self.records.set_operation_state(operation['operation_id'],'confirmed',expected_state='in_flight')
         self.custody(task,operation)
@@ -369,7 +369,7 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual(check['recipient'],'secretary')
         self.assertEqual(timestamp(check['due_at'])-timestamp(grant['payload']['activated_at']),timedelta(hours=48))
         self.assertIn('not-due',check['held_reasons'])
-        with CourtRecords(self.path) as reopened:
+        with RoyaltyRecords(self.path) as reopened:
             self.assertEqual(Cadence(reopened).get(check_id)['payload']['grant_id'],grant['grant_id'])
 
     def test_concurrent_last_slot_reservation_has_one_durable_winner(self):
@@ -380,9 +380,9 @@ class BacklogTests(unittest.TestCase):
         self.writer('two','work/two',3)
         barrier=threading.Barrier(2)
         def reserve(task_id):
-            with CourtRecords(self.path) as records:
+            with RoyaltyRecords(self.path) as records:
                 barrier.wait()
-                try:return Court(records).prepare_dispatch(task_id)['operation_id']
+                try:return Royalty(records).prepare_dispatch(task_id)['operation_id']
                 except Conflict:return None
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             results=list(pool.map(reserve,['one','two']))
@@ -393,10 +393,10 @@ class BacklogTests(unittest.TestCase):
         self.activate()
         self.writer('manual-one','work/one',2)
         self.writer('manual-two','work/two',3)
-        Court(self.records).prepare_dispatch('manual-one')
-        with self.assertRaises(Conflict):Court(self.records).prepare_dispatch('manual-two')
+        Royalty(self.records).prepare_dispatch('manual-one')
+        with self.assertRaises(Conflict):Royalty(self.records).prepare_dispatch('manual-two')
         self.backlog.revoke(PROJECT,owner_message='end-trial')
-        self.assertEqual(Court(self.records).prepare_dispatch('manual-two')['state'],'prepared')
+        self.assertEqual(Royalty(self.records).prepare_dispatch('manual-two')['state'],'prepared')
 
     def test_later_read_only_assignment_does_not_erase_legacy_writer_custody(self):
         import sqlite3
@@ -410,7 +410,7 @@ class BacklogTests(unittest.TestCase):
             db.execute('DROP TABLE dispatch_reservations')
             db.execute('DROP TABLE backlog_events')
             db.execute('PRAGMA user_version=6')
-        self.records=CourtRecords(self.path)
+        self.records=RoyaltyRecords(self.path)
         self.addCleanup(self.records.close)
         self.backlog=Backlog(self.records)
         row=self.records._connection.execute('SELECT * FROM dispatch_reservations').fetchone()

@@ -7,7 +7,7 @@ import copy
 
 from .config import ConfigError, defaults_digest, resolve
 from .preferences import Preferences, accepted, digest
-from .records import (Conflict, RecordError, _REPOSITORY, _generation, _identifier,
+from .records import (system_task_ids, Conflict, RecordError, _REPOSITORY, _generation, _identifier,
                       _now, _payload, owner_answered)
 from .supervision import identity
 
@@ -299,13 +299,13 @@ def policy(records, project, *, current=False):
         config=resolve(overrides=records.config_overrides(project))
         pin_id=None
         held=[]
-    for key in ('court.paused','court.stopped'):
+    for key in ('royalty.paused','royalty.stopped'):
         if config[key]['value']:
             held.append(key)
     if current and held:
         raise Conflict('backlog configuration is held')
     frozen={'pin_id':pin_id,'defaults_digest':defaults_digest(),
-            'effective_digest':digest({k:v for k,v in config.items() if not k.startswith('court.')}),
+            'effective_digest':digest({k:v for k,v in config.items() if not k.startswith('royalty.')}),
             'source_digest':source_digest(),
             'qualification':'pinned' if pin_id else 'legacy-unpinned'}
     return config,frozen,held
@@ -363,17 +363,16 @@ class Backlog:
             if existing:
                 return self.records.get_decision(decision_id)
             now=_now()
-            self.db.execute('INSERT OR IGNORE INTO tasks VALUES(?,?,?,?,?,?,?)',
-                ('court.backlog','monarchy/court','queen',1,_payload({'kind':'backlog-policy'}),now,now))
+            task_id = self.records._system_task('backlog', 'backlog-policy')
             self.db.execute('INSERT INTO decisions(decision_id,revision,task_id,payload,state,created_at) '
-                'VALUES(?,?,?,?,?,?)',(decision_id,1,'court.backlog',_payload(payload),'pending',now))
+                'VALUES(?,?,?,?,?,?)',(decision_id,1,task_id,_payload(payload),'pending',now))
             return self.records.get_decision(decision_id)
 
     def apply(self,decision_id):
         with self.records._transaction():
             decision=self.records.get_decision(decision_id)
             payload=decision['payload']
-            if (decision['task_id']!='court.backlog' or payload.get('kind')!='backlog.proposal'
+            if (decision['task_id'] not in system_task_ids('backlog') or payload.get('kind')!='backlog.proposal'
                     or not owner_answered(decision) or not accepted(decision['answer'])):
                 raise Conflict('backlog activation requires an exact owner-answered proposal')
             project=project_name(payload.get('project'))
@@ -453,13 +452,13 @@ class Backlog:
         task=self.records.get_task(task_id)
         if task['metadata'].get('backlog',{}).get('candidate')!=candidate:
             raise Conflict('preparation candidate differs from the frozen assignment')
-        from .supervision import Court
-        return Court(self.records).prepare_dispatch(task_id,new_session=new_session,
+        from .supervision import Royalty
+        return Royalty(self.records).prepare_dispatch(task_id,new_session=new_session,
             backlog_snapshot=fresh_snapshot,idle_source=idle_source)
 
     def pull(self,data,classifications,*,idle_source,reader=None,new_session=False):
         from .backlog_selection import GitHubBacklog,select
-        from .supervision import Court
+        from .supervision import Royalty
         _payload(data)
         project=project_name(data.get('repository'))
         grant=self.state(project)
@@ -480,7 +479,7 @@ class Backlog:
         with self.records._transaction():
             bound=self.bind(data,candidate,grant['grant_id'])
             self.records._create_task(bound['task_id'],bound['repository'],bound['owner'],metadata=bound['metadata'])
-            operation=Court(self.records)._prepare_dispatch(bound['task_id'],new_session=new_session,
+            operation=Royalty(self.records)._prepare_dispatch(bound['task_id'],new_session=new_session,
                 backlog_snapshot=snapshot,idle_source=idle_source)
         return {'candidate':candidate,'held':result['held'],'operation':operation}
 

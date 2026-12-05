@@ -36,14 +36,14 @@ def read_json(path):
         raise Invalid("cannot read valid JSON from the selected file") from exc
 
 
-def load_court(path):
-    court = read_json(path)
-    if (not isinstance(court, dict) or set(court) != {"version", "tasks"}
-            or type(court["version"]) is not int or court["version"] != 1
-            or not isinstance(court["tasks"], list) or len(court["tasks"]) > 100):
+def load_royalty(path):
+    royalty = read_json(path)
+    if (not isinstance(royalty, dict) or set(royalty) != {"version", "tasks"}
+            or type(royalty["version"]) is not int or royalty["version"] != 1
+            or not isinstance(royalty["tasks"], list) or len(royalty["tasks"]) > 100):
         raise Invalid("royalty configuration requires version 1 and a tasks array of at most 100 entries")
     ids, sessions = set(), set()
-    for task in court["tasks"]:
+    for task in royalty["tasks"]:
         if not isinstance(task, dict) or set(task) != FIELDS:
             raise Invalid("task fields must be id, repo, workspace_id, session_id, stage, brief, endpoint, pr")
         for field in ("id", "workspace_id", "session_id"):
@@ -61,7 +61,11 @@ def load_court(path):
                 raise Invalid(f"task {field} must be nonempty text of at most 2000 characters")
         if task["pr"] is not None and (type(task["pr"]) is not int or task["pr"] <= 0):
             raise Invalid("task pr must be a positive integer or null")
-    return court
+    return royalty
+
+
+# Python callers of the original standalone observer can keep their import.
+load_court = load_royalty
 
 
 class Reader:
@@ -116,9 +120,9 @@ class Reader:
         return {"state": data["state"], "merged": data["merged"], "head": sha}
 
 
-def observe(court, reader):
+def observe(royalty, reader):
     rows = {}
-    for task in court["tasks"]:
+    for task in royalty["tasks"]:
         binding = hashlib.sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
         row = {"binding": binding, "session": None, "pr": None, "errors": []}
         for field, read in (("session", reader.session), ("pr", reader.pr)):
@@ -149,12 +153,18 @@ def events(previous, current):
     return changes
 
 
-def load_state(path, court_path):
+def load_state(path, royalty_path):
     if not path.exists():
         return None
     state = read_json(path)
+    expected = royalty_path.resolve()
+    original_name = expected.with_name("court.json")
+    valid_paths = [str(expected)]
+    if expected.name == "royalty.json" and original_name.is_symlink() and original_name.resolve() == expected:
+        valid_paths.append(str(original_name))
     if (not isinstance(state, dict) or type(state.get("version")) is not int or state["version"] != 1
-            or state.get("court") != str(court_path.resolve())
+            or ("royalty" in state) == ("court" in state)
+            or state.get("royalty", state.get("court")) not in valid_paths
             or not isinstance(state.get("tasks"), dict)):
         raise Invalid("state is invalid or belongs to a different Monarchy installation; use a separate state file")
     for task_id, row in state["tasks"].items():
@@ -170,13 +180,13 @@ def load_state(path, court_path):
     return state["tasks"]
 
 
-def save_state(path, court_path, rows):
+def save_state(path, royalty_path, rows):
     temp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=".monarchy-", delete=False) as stream:
             temp = Path(stream.name)
-            json.dump({"version": 1, "court": str(court_path.resolve()), "tasks": rows}, stream)
+            json.dump({"version": 1, "royalty": str(royalty_path.resolve()), "tasks": rows}, stream)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
@@ -206,19 +216,19 @@ def report(reason, rows, changes=None, observed_at=None):
             "degraded": any(row["errors"] for row in rows.values())}
 
 
-def watch(court_path, state_path, interval, timeout):
-    court_path, state_path = court_path.resolve(), state_path.resolve()
-    if court_path.resolve() == state_path.resolve():
+def watch(royalty_path, state_path, interval, timeout):
+    royalty_path, state_path = royalty_path.resolve(), state_path.resolve()
+    if royalty_path.resolve() == state_path.resolve():
         raise Invalid("configuration and state must be different files")
     deadline = time.monotonic() + timeout
     with state_lock(state_path):
-        previous = load_state(state_path, court_path)
+        previous = load_state(state_path, royalty_path)
         while True:
-            court = load_court(court_path)
-            current = observe(court, Reader(deadline))
+            royalty = load_royalty(royalty_path)
+            current = observe(royalty, Reader(deadline))
             observed_at = datetime.now(timezone.utc).isoformat()
             changes = events(previous, current)
-            save_state(state_path, court_path, current)
+            save_state(state_path, royalty_path, current)
             if changes:
                 return report("changed", current, changes, observed_at)
             if not current:
@@ -247,7 +257,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("check", "status", "watch"):
         item = sub.add_parser(command)
-        item.add_argument("--court", required=True, type=Path)
+        source = item.add_mutually_exclusive_group(required=True)
+        source.add_argument("--royalty", type=Path)
+        source.add_argument("--court", dest="royalty", type=Path, help=argparse.SUPPRESS)
         if command == "watch":
             item.add_argument("--state", required=True, type=Path)
             item.add_argument("--interval", type=positive_seconds, default=30)
@@ -255,12 +267,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
-            court = load_court(args.court)
-            output = {"valid": True, "tasks": len(court["tasks"])}
+            royalty = load_royalty(args.royalty)
+            output = {"valid": True, "tasks": len(royalty["tasks"])}
         elif args.command == "status":
-            output = report("snapshot", observe(load_court(args.court), Reader()))
+            output = report("snapshot", observe(load_royalty(args.royalty), Reader()))
         else:
-            output = watch(args.court, args.state, args.interval, args.timeout)
+            output = watch(args.royalty, args.state, args.interval, args.timeout)
         print(json.dumps(output, indent=2))
         return 1 if output.get("degraded") else 0
     except (Invalid, OSError) as exc:

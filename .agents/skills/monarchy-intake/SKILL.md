@@ -27,7 +27,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-The Queen owns intake. A Secretary may prepare the brief within a delegated assignment. The user's existing permission persists, but the brief cannot extend it. Intake does not create sessions, change project code or contact people.
+The Queen owns intake. An Emissary may prepare the brief within a delegated assignment. The user's existing permission persists, but the brief cannot extend it. Intake does not create sessions, change project code or contact people.
 
 ## Failure and no-op
 

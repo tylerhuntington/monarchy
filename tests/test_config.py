@@ -79,9 +79,9 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('data-export', result['delegation.never']['value'])
         self.assertIn('secrets', resolve(project={'delegation.never': []})['delegation.never']['value'])
 
-    def test_project_cannot_change_court_settings_even_if_restrictive(self):
+    def test_project_cannot_change_royalty_settings_even_if_restrictive(self):
         for data in ({'voice.zone': 'UTC'}, {'forwards.max_lines': 1}, {'reports.max_chars': 1},
-                     {'profiles.queen': resolve()['profiles.queen']['value']}, {'court.paused': True},
+                     {'profiles.queen': resolve()['profiles.queen']['value']}, {'royalty.paused': True},
                      {'orders.omit': []}):
             with self.subTest(keys=list(data)), self.assertRaises(ConfigError):
                 resolve(project=data)
@@ -94,8 +94,8 @@ class ConfigTests(unittest.TestCase):
                 resolve(owner=data)
 
     def test_overrides_are_explicitly_allowlisted_and_restrictive(self):
-        self.assertTrue(resolve(overrides={'court.paused': True})['court.paused']['value'])
-        for data in ({'court.paused': False}, {'court.stopped': False}, {'voice.zone': 'UTC'},
+        self.assertTrue(resolve(overrides={'royalty.paused': True})['royalty.paused']['value'])
+        for data in ({'royalty.paused': False}, {'royalty.stopped': False}, {'voice.zone': 'UTC'},
                      {'project.repository': 'example/project'}, {'profiles.worker': {}},
                      {'unknown': True}):
             with self.subTest(keys=list(data)), self.assertRaises(ConfigError):
@@ -239,8 +239,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(widening(before, after), [])
         self.assertEqual(widening({'archive.protected_workspaces': ['fixture']}, {}, layer='owner'),
                          ['archive.protected_workspaces'])
-        self.assertEqual(widening({}, {'court.paused': True}, layer='overrides'), [])
-        self.assertEqual(widening({'court.paused': True}, {}, layer='overrides'), ['court.paused'])
+        self.assertEqual(widening({}, {'royalty.paused': True}, layer='overrides'), [])
+        self.assertEqual(widening({'royalty.paused': True}, {}, layer='overrides'), ['royalty.paused'])
 
     def test_omissions_cannot_remove_invariants(self):
         with self.assertRaises(ConfigError):

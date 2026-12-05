@@ -183,14 +183,21 @@ def _json(text):
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
 
 
+def _royalty_id(mapping):
+    if 'royalty_id' in mapping and 'court_id' in mapping:
+        raise TransportError("report has conflicting royalty identity fields")
+    return _identifier(mapping.get('royalty_id', mapping.get('court_id')), 'royalty_id')
+
+
 def _report(envelope):
-    fields = {"version", "kind", "court_id", "task_id", "attempt_id", "report_id",
+    fields = {"version", "kind", "task_id", "attempt_id", "report_id",
               "sender_session_id", "recipient_session_id", "report"}
-    if (not isinstance(envelope, dict) or set(envelope) != fields
+    if (not isinstance(envelope, dict) or set(envelope) - {"royalty_id", "court_id"} != fields
             or type(envelope["version"]) is not int or envelope["version"] != 1
             or envelope["kind"] != "monarchy.report"):
         raise TransportError("invalid report envelope")
-    for key in ("court_id", "task_id", "attempt_id", "sender_session_id", "recipient_session_id"):
+    _royalty_id(envelope)
+    for key in ("task_id", "attempt_id", "sender_session_id", "recipient_session_id"):
         _identifier(envelope[key], key)
     _uuid(envelope["report_id"], "report_id")
     report = envelope["report"]
@@ -419,14 +426,18 @@ class ConductorTransport:
     def create_session(self, operation, persist):
         return self._execute(operation, persist, "create_session")
 
-    def accept_report(self, event_id, court_id, recipient_binding, members):
+    def accept_report(self, event_id, royalty_id=None, recipient_binding=None, members=None, *, court_id=None):
         """Read and validate a native report against the caller's active membership.
 
-        members maps sender session IDs to their current binding, court_id,
+        members maps sender session IDs to their current binding, royalty_id,
         task_id, attempt_id and role. Old attempts must not remain active members.
         """
         _identifier(event_id, "native event id")
-        _identifier(court_id, "court_id")
+        if court_id is not None:
+            if royalty_id is not None:
+                raise TransportError("supply a single royalty identity")
+            royalty_id = court_id
+        _identifier(royalty_id, "royalty_id")
         deadline = self._deadline()
         self._binding(recipient_binding, deadline)
         native = self._run(["message", "get", event_id], deadline)
@@ -441,13 +452,14 @@ class ConductorTransport:
         except (ValueError, UnicodeError, RecursionError):
             raise TransportError("invalid report JSON") from None
         sender = provenance["sender_session_id"]
-        if (envelope["court_id"] != court_id or envelope["sender_session_id"] != sender
+        if (_royalty_id(envelope) != royalty_id or envelope["sender_session_id"] != sender
                 or envelope["recipient_session_id"] != recipient_binding["session_id"]):
             raise TransportError("report route does not match native identities")
         member = members.get(sender) if isinstance(members, dict) else None
-        if (not isinstance(member, dict) or member.get("role") not in ("worker", "secretary")
+        if (not isinstance(member, dict) or member.get("role") not in ("worker", "emissary", "secretary")
                 or member.get("session_id") != sender
-                or any(member.get(key) != envelope[key] for key in ("court_id", "task_id", "attempt_id"))):
+                or _royalty_id(member) != royalty_id
+                or any(member.get(key) != envelope[key] for key in ("task_id", "attempt_id"))):
             raise TransportError("report sender does not own the active assignment")
         self._binding(member, deadline)
         return {"envelope": envelope, "provenance": provenance, "owner_authority": False}

@@ -1,10 +1,9 @@
-"""Opt-in Secretary observation and wake preparation, never action execution."""
+"""Opt-in Emissary observation and wake preparation, never action execution."""
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import fcntl
 import math
 import os
-from pathlib import Path
 import shlex
 import sqlite3
 import stat
@@ -15,10 +14,10 @@ from .conductor import _binding, _uuid
 from .config import resolve
 from .preferences import Preferences, digest
 from .prompt_hooks import MAX_INPUT_BYTES, _path, _payload
-from .records import Conflict, CourtRecords, RecordError, _REPOSITORY
+from .records import Conflict, RoyaltyRecords, RecordError, _REPOSITORY, journal_path, routing_metadata
 
 
-FAILURE_MESSAGE = 'Monarchy Secretary observation stopped safely; inspect the private journal before re-arming.'
+FAILURE_MESSAGE = 'Monarchy Emissary observation stopped safely; inspect the private journal before re-arming.'
 MAX_CHECK_PAGES = 100
 
 
@@ -45,15 +44,15 @@ def _scope(project, secretary_session):
 
 
 def _current(records, project, secretary_session):
-    """Require an unambiguous current registered Secretary, never the Queen."""
+    """Require an unambiguous current registered Emissary, never the Queen."""
     secretaries, queens = set(), set()
     for offset in range(0, 10000, 100):
         rows = records.list_tasks(limit=100, offset=offset)
         for task in rows:
-            if task['repository'] != project or task['task_id'].startswith('court.'):
+            if task['repository'] != project or task['task_id'].startswith(('royalty.', 'court.')):
                 continue
-            meta = task['metadata']
-            for field, sessions in (('secretary_binding', secretaries), ('queen_binding', queens)):
+            meta = routing_metadata(task['metadata'])
+            for field, sessions in (('emissary_binding', secretaries), ('queen_binding', queens)):
                 if field in meta:
                     binding = _binding(meta[field])
                     if binding['repo'] != project:
@@ -61,7 +60,7 @@ def _current(records, project, secretary_session):
                     sessions.add(binding['session_id'])
         if len(rows) < 100:
             return secretaries == {secretary_session} and secretary_session not in queens
-    raise RecordError('Secretary registration exceeds its read bound')
+    raise RecordError('Emissary registration exceeds its read bound')
 
 
 def _guard(records, project, secretary_session):
@@ -72,7 +71,7 @@ def _guard(records, project, secretary_session):
             Preferences(records).require_current(project)
         else:
             config = resolve(overrides=records.config_overrides(project))
-            if any(config[key]['value'] for key in ('court.paused', 'court.stopped')):
+            if any(config[key]['value'] for key in ('royalty.paused', 'royalty.stopped')):
                 return 'held'
     except Conflict:
         return 'held'
@@ -184,7 +183,7 @@ def _lock(state, secretary_session):
 
 
 def run_hook(raw, environ, *, stderr=None, now=None, clock=time.monotonic, sleep=time.sleep):
-    """Run one explicitly enabled Secretary wait; native exit 2 requests a wake.
+    """Run one explicitly enabled Emissary wait; native exit 2 requests a wake.
 
     No hook success callback exists. The journal records a prepared intent only,
     not a delivered wake. Timeout ends observation. Errors never create repeated
@@ -207,10 +206,10 @@ def run_hook(raw, environ, *, stderr=None, now=None, clock=time.monotonic, sleep
             raise RecordError('invalid re-arm event state')
         if any(data.get(key) is True for key in ('interrupted', 'is_interrupt', 'cancelled', 'aborted')):
             return 0
-        state = _path(environ.get('MONARCHY_STATE'))
-        if not Path(state).is_file():
+        state = journal_path(_path(environ.get('MONARCHY_STATE')))
+        if not state.is_file():
             raise RecordError('re-arm requires an existing private journal')
-        with CourtRecords(state) as records:
+        with RoyaltyRecords(state) as records:
             if _guard(records, project, session):
                 return 0
             result = wait(records, project=project, secretary_session=session, now=now, clock=clock, sleep=sleep)
@@ -223,7 +222,7 @@ def run_hook(raw, environ, *, stderr=None, now=None, clock=time.monotonic, sleep
             result = _notice_result(records, cadence, cadence.get_notice(result['notification_id']), project, session, now)
             if result['reason'] != 'change':
                 return 0
-            print('[wake] Secretary supervision checks are pending. Prepared notice ' +
+            print('[wake] Emissary supervision checks are pending. Prepared notice ' +
                   result['notification_id'] + '; inspect monarchy due before acting.', file=stderr)
             return 2
     except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, RecursionError, KeyboardInterrupt):

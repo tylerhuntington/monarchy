@@ -1,6 +1,6 @@
 {
-  "court.paused": true,
+  "royalty.paused": true,
   "_why": {
-    "court.paused": "Offline fixture for restrictions bound to the royalty."
+    "royalty.paused": "Offline fixture for restrictions bound to the royalty."
   }
 }

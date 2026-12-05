@@ -8,7 +8,7 @@ from unittest.mock import patch
 from monarchy.backlog_metrics import review_due
 from monarchy.backlog import Backlog
 from monarchy.preferences import digest
-from monarchy.records import CourtRecords,RecordError,Conflict
+from monarchy.records import RoyaltyRecords,RecordError,Conflict
 
 
 PROJECT='example/project'
@@ -26,7 +26,7 @@ class BacklogMetricsTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.records=CourtRecords(Path(self.temp.name)/'metrics.db')
+        self.records=RoyaltyRecords(Path(self.temp.name)/'metrics.db')
         self.addCleanup(self.records.close)
         self.backlog=Backlog(self.records)
         with patch('monarchy.backlog._now',return_value=START.isoformat()):
@@ -67,7 +67,7 @@ class BacklogMetricsTests(unittest.TestCase):
             decision=review(self.records,PROJECT,unknown,observed_at=END.isoformat(),source_refs=unknown)
             self.assertEqual(review(self.records,PROJECT,unknown,
                 observed_at=END.isoformat(),source_refs=unknown),decision)
-        self.assertEqual(decision['task_id'],'court.backlog-review')
+        self.assertEqual(decision['task_id'],'royalty.backlog-review')
         self.assertEqual(decision['state'],'pending')
         self.assertEqual(decision['payload']['window'],{'start':START.isoformat(),
             'end':END.isoformat(),'hours':48.0})
@@ -131,7 +131,7 @@ class BacklogMetricsTests(unittest.TestCase):
             with self.subTest(end=end),patch('monarchy.backlog_metrics._now',return_value=(END+timedelta(minutes=1)).isoformat()):
                 with self.assertRaises(Conflict):
                     review(self.records,PROJECT,unknown,observed_at=end.isoformat(),source_refs=unknown)
-        self.assertEqual(self.records.list_decisions(task_id='court.backlog-review'),[])
+        self.assertEqual(self.records.list_decisions(task_id='royalty.backlog-review'),[])
         self.assertEqual(self.backlog.state(PROJECT)['grant_id'],self.active['grant_id'])
 
 
@@ -150,7 +150,7 @@ class BacklogMetricsTests(unittest.TestCase):
                 with patch('monarchy.backlog_metrics._now',return_value=(END+timedelta(minutes=1)).isoformat()):
                     with self.assertRaises(RecordError):
                         review(self.records,PROJECT,metrics,observed_at=END.isoformat(),source_refs=refs)
-        self.assertEqual(self.records.list_decisions(task_id='court.backlog-review'),[])
+        self.assertEqual(self.records.list_decisions(task_id='royalty.backlog-review'),[])
 
     def test_source_digest_and_aggregate_mismatch_never_produce_a_box(self):
         from monarchy.backlog_metrics import review
@@ -164,7 +164,7 @@ class BacklogMetricsTests(unittest.TestCase):
             reference['digest']='0'*64
             with self.assertRaises(Conflict):
                 review(self.records,PROJECT,values,observed_at=END.isoformat(),source_refs=refs)
-        self.assertEqual(self.records.list_decisions(task_id='court.backlog-review'),[])
+        self.assertEqual(self.records.list_decisions(task_id='royalty.backlog-review'),[])
 
 
     def test_duplicate_and_out_of_window_events_cannot_inflate_measurements(self):
@@ -188,17 +188,17 @@ class BacklogMetricsTests(unittest.TestCase):
             first=review(self.records,PROJECT,unknown,observed_at=END.isoformat(),source_refs=unknown)
             with self.assertRaises(Conflict):
                 review(self.records,PROJECT,unknown,observed_at=(END+timedelta(hours=1)).isoformat(),source_refs=unknown)
-            with CourtRecords(self.records.path) as reopened:
+            with RoyaltyRecords(self.records.path) as reopened:
                 again=review(reopened,PROJECT,unknown,observed_at=END.isoformat(),source_refs=unknown)
                 self.assertEqual(again,first)
-        self.assertEqual(len(self.records.list_decisions(task_id='court.backlog-review')),1)
+        self.assertEqual(len(self.records.list_decisions(task_id='royalty.backlog-review')),1)
 
     def test_replay_rechecks_current_review_task_custody(self):
         from monarchy.backlog_metrics import review
         unknown={key:None for key in METRICS}
         with patch('monarchy.backlog_metrics._now',return_value=(END+timedelta(minutes=1)).isoformat()):
             review(self.records,PROJECT,unknown,observed_at=END.isoformat(),source_refs=unknown)
-            self.records.assign_task('court.backlog-review','different-role',expected_generation=1)
+            self.records.assign_task('royalty.backlog-review','different-role',expected_generation=1)
             with self.assertRaises(Conflict):
                 review(self.records,PROJECT,unknown,observed_at=END.isoformat(),source_refs=unknown)
 

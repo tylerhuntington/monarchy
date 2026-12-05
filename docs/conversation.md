@@ -1,12 +1,12 @@
 # Conversation and owner controls
 
-The Secretary can journal a short summary for the Queen, then explicitly deliver
+The Emissary can journal a short summary for the Queen, then explicitly deliver
 it through the registered native route. Nothing in this module starts a watcher,
 installs hooks, answers a question, or authenticates an owner.
 
 ## Prepare and deliver a forward
 
-Task metadata must retain `queen_binding` and `secretary_binding`. Each is a
+Task metadata must retain `queen_binding` and `emissary_binding`. Each is a
 native binding with `repo`, `workspace_id`, `session_id`, and `profile`, just like
 the task's existing `binding`. After configuration adoption, leadership profiles
 must match the confirmed role profiles. The outcome must belong to the current
@@ -15,18 +15,18 @@ assignment generation.
 Save the summary as a UTF-8 text file without a header, then run:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db prepare-forward OUTCOME_ID /path/to/summary.txt
-python3 -m monarchy --state /path/to/private/court.db deliver OPERATION_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 prepare-forward OUTCOME_ID /path/to/summary.txt
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 deliver OPERATION_ID
 ```
 
 The first command stores one immutable operation and message identity for the
 outcome. Repeating it with identical text returns the same intent; changed text
-conflicts. The outgoing message starts with `[secretary] `. Defaults limit the
+conflicts. The outgoing message retains the Emissary’s original wire header, `[secretary] `. Defaults limit the
 complete message, including its header, to three lines and 900 characters.
 Configured forbidden characters and control characters are rejected. Nothing
 silently truncates obligations or consumes the source outcome.
 
-Delivery must run in the registered Secretary's native session. The transport
+Delivery must run in the registered Emissary's native session. The transport
 checks `CONDUCTOR_SESSION_ID` before sending and retains native sender readback.
 This context check prevents accidental misrouting; it does not authenticate an
 owner. The native adapter still reports an unobserved agent type explicitly.
@@ -40,7 +40,7 @@ reason to the append-only prompt history; old unknown rows remain ambiguous.
 To inspect a session:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db prompt status --session SESSION_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 prompt status --session SESSION_ID
 ```
 
 An absent or unknown state holds indefinitely. An ordinary known-open prompt holds until a
@@ -99,10 +99,10 @@ authority came from; a string supplied by a worker is not authority.
 For example:
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db control pause --owner-message OWNER_PAUSE
-python3 -m monarchy --state /path/to/private/court.db control resume --owner-message OWNER_RESUME
-python3 -m monarchy --state /path/to/private/court.db answer DECISION_ID /path/to/answer.json --revision 1 --owner-message OWNER_ANSWER
-python3 -m monarchy --state /path/to/private/court.db control apply DECISION_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 control pause --owner-message OWNER_PAUSE
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 control resume --owner-message OWNER_RESUME
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 answer DECISION_ID /path/to/answer.json --revision 1 --owner-message OWNER_ANSWER
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 control apply DECISION_ID
 ```
 
 Only a real owner confirmation recorded as exactly `{"accept":true}` applies a

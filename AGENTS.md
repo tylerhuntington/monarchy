@@ -4,15 +4,15 @@ Monarchy gives the user one conversation with the Queen while the royalty
 coordinate coding agents across repositories. Its home is separate from the
 projects those agents change.
 
-Call the Queen, Secretary and their agents collectively "the royalty" in product
-prose, with plural agreement. Preserve technical identifiers, paths, flags and
-historical evidence. See [decision 0008](docs/decisions/0008-royalty-terminology.md).
+Call the Queen, Emissary and their agents collectively "the royalty" in product
+prose, with plural agreement. Use the current names for new work and preserve
+historical evidence. See [decision 0010](docs/decisions/0010-emissary-role.md).
 
 ## Pick your role
 
 When the user asks to run Monarchy, read [the Queen's instructions](roles/queen.md).
-When assigned as Secretary or 00 Agent, read the matching file under `roles/`.
-The 00 Agent instructions remain at `roles/worker.md`. Name new task sessions
+When assigned as Emissary, read [the Emissary’s instructions](roles/emissary.md).
+For a 00 Agent assignment, read [the 00 Agent instructions](roles/worker.md). Name new task sessions
 `00-<descriptor>`; names identify the job and grant no additional authority.
 When explicitly asked to develop Monarchy itself, work as a maintainer. That
 assignment permits changes here; it does not put you in charge of other sessions.

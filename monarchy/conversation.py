@@ -1,10 +1,10 @@
-"""Prompt observations and bounded, journaled Secretary forwards."""
+"""Prompt observations and bounded, journaled Emissary forwards."""
 from datetime import datetime, timezone
 import unicodedata
 
 from .config import resolve
 from .conductor import _binding, _uuid, prepare_message
-from .records import Conflict, RecordError, _identifier, _now
+from .records import Conflict, RecordError, _identifier, _now, routing_metadata
 from .supervision import identity
 
 
@@ -62,13 +62,13 @@ def validate_forward(records, operation):
     """Bind the immutable operation to the recorded source and leadership route."""
     request = operation['request']
     task = records.get_task(operation['task_id'])
-    meta = task['metadata']
+    meta = routing_metadata(task['metadata'])
     if operation['kind'] != 'send_message' or request.get('route') != 'queen-forward':
-        raise Conflict('forward requires the Secretary route')
+        raise Conflict('forward requires the Emissary route')
     if request.get('generation') != task['generation']:
         raise Conflict('forward belongs to an earlier assignment')
     queen = _binding(meta.get('queen_binding'))
-    secretary = _binding(meta.get('secretary_binding'))
+    secretary = _binding(meta.get('emissary_binding'))
     if (request.get('binding') != queen
             or request.get('sender_session_id') != secretary['session_id']
             or queen['session_id'] == secretary['session_id']):
@@ -79,7 +79,7 @@ def validate_forward(records, operation):
         raise Conflict('forward source differs from the current assignment')
     text = request.get('text')
     if not isinstance(text, str) or not text.startswith('[secretary] ') or not text[12:].strip():
-        raise RecordError('forward requires the Secretary header and summary')
+        raise RecordError('forward requires the Emissary header and summary')
     config = effective_config(records, task['repository'])
     lint_text(text, config, 'forwards')
     if records.has_pins():
@@ -95,7 +95,7 @@ def forward_admission_check(records, operation):
     if request.get('route') != 'queen-forward':
         return
     queen, config = validate_forward(records, operation)
-    if config['court.away']['value']:
+    if config['royalty.away']['value']:
         raise Conflict('owner Away holds this Queen forward')
     status = Conversation(records).status(queen['session_id'])
     if prompt_policy(status, config['prompts.abandoned_minutes']['value']) != 'available':
@@ -194,13 +194,13 @@ class Conversation:
     def prepare_forward(self, outcome_id, text):
         source = self.records.get_outcome(outcome_id)
         task = self.records.get_task(source['task_id'])
-        meta = task['metadata']
+        meta = routing_metadata(task['metadata'])
         if not isinstance(text, str) or text.startswith('[secretary]'):
             raise RecordError('supply a summary without a message header')
         operation = prepare_message(task['task_id'], meta['queen_binding'], '[secretary] ' + text,
             operation_id=identity('forward-operation', outcome_id),
             message_id=identity('forward-message', outcome_id),
-            sender_session_id=meta['secretary_binding']['session_id'])
+            sender_session_id=meta['emissary_binding']['session_id'])
         operation['request'].update(route='queen-forward', source_outcome=outcome_id,
                                     generation=task['generation'])
         validate_forward(self.records, operation)

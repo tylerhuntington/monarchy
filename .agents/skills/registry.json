@@ -9,7 +9,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-intake/SKILL.md",
-          "sha256": "47812e50aa58f9be1a267fd1967b1ff808eb5d6aef57997eddd29a6259043b24"
+          "sha256": "1fd86fe95e50392f8dec387dfba9421807b18f2d12ca797c4a96b3bae4b555c8"
         },
         {
           "path": ".agents/skills/monarchy-intake/agents/openai.yaml",
@@ -55,7 +55,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-compose/SKILL.md",
-          "sha256": "dbb7977e5b8d957ae054e08f231428e6f7d9d26f2a20a4ba6556433307f6ad52"
+          "sha256": "d1bc35afc94443a370bf6145f55d27af9171d2601cbfa9b0a38b2b6cec29c2fb"
         },
         {
           "path": ".agents/skills/monarchy-compose/agents/openai.yaml",
@@ -101,7 +101,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-supervise/SKILL.md",
-          "sha256": "7e06aff5622b9f25bfc5f2e210eb03492019a187ab43bad9d19357bc4549b7a2"
+          "sha256": "427bf172b0324f6bfbcf84f7c72e4c3500d43333eeee9ec8e6039da4c558655c"
         },
         {
           "path": ".agents/skills/monarchy-supervise/agents/openai.yaml",
@@ -124,7 +124,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-decide/SKILL.md",
-          "sha256": "0b27b6a799eed364374e871976d09e650b847fcc26f461daccbc0a7dd0d424f3"
+          "sha256": "af52feb0388c8edd4420abe328bd15a291cddb76f947715cb5a4117532882733"
         },
         {
           "path": ".agents/skills/monarchy-decide/agents/openai.yaml",
@@ -147,7 +147,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-steer/SKILL.md",
-          "sha256": "6060181465c046be6304303a7d5622eaf93ef180abe071e22c947cf9f4e50d7a"
+          "sha256": "6001ffccf8cb802c0772c60219ee098ed319809d5f627c9afd057650af945144"
         },
         {
           "path": ".agents/skills/monarchy-steer/agents/openai.yaml",
@@ -216,7 +216,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-recover/SKILL.md",
-          "sha256": "01ed7046c839049311537f4baf8f699bcc0d5fe41f68ea316d2f2b8d0778a628"
+          "sha256": "0531015e8d32769cb0132aa8440f7e25a5e6a5df89e1563ab9e066f584940a44"
         },
         {
           "path": ".agents/skills/monarchy-recover/agents/openai.yaml",
@@ -262,7 +262,7 @@
       "files": [
         {
           "path": ".agents/skills/monarchy-complete/SKILL.md",
-          "sha256": "13a8feea15ee10bcf58d32b53845eb028560a05cba5d9ebdfba101b44cf787db"
+          "sha256": "8e2dea417b699a951bc5e3b0706413367c4dcb246e792ba274d53bbb3399f809"
         },
         {
           "path": ".agents/skills/monarchy-complete/agents/openai.yaml",
@@ -270,7 +270,7 @@
         },
         {
           "path": ".agents/skills/monarchy-complete/evals.json",
-          "sha256": "088cdd380aea0e661023806d322226e63b35fbfae231826ff16f0f75255b9ef9"
+          "sha256": "2ca4a7dfe544231bf35654c70904d852ff5a0ed4c726221bc3b32cc9cbf25cc2"
         },
         {
           "path": ".agents/skills/monarchy-complete/references/output.md",
