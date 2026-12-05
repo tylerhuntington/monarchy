@@ -37,7 +37,7 @@ assignees(first:100){nodes{id} pageInfo{hasNextPage}} milestone{title}'''
 _DEPENDENCIES = '''blockedBy(first:100){nodes{id number state stateReason
 repository{nameWithOwner}} pageInfo{hasNextPage}}'''
 _LINKED_PRS = '''closedByPullRequestsReferences(first:100,includeClosedPrs:true){
-nodes{id number state merged headRefName headRefOid repository{nameWithOwner}
+nodes{id number state merged isDraft headRefName headRefOid repository{nameWithOwner}
 headRepository{nameWithOwner}} pageInfo{hasNextPage}}'''
 QUERY = '''query MonarchyBacklog($owner:String!,$name:String!,$number:Int!){
 repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name target{oid}}
@@ -139,7 +139,12 @@ def _linked_pr(value):
             or type(value.get('merged')) is not bool
             or value['merged'] != (value['state'] == 'MERGED')):
         raise RecordError('backlog linked PR state is invalid')
-    return {'repository': _repo(value['repository']['nameWithOwner']),
+    draft = {}
+    if 'isDraft' in value:
+        if type(value['isDraft']) is not bool:
+            raise RecordError('linked PR draft state is invalid')
+        draft = {'draft': value['isDraft']}
+    return {**draft, 'repository': _repo(value['repository']['nameWithOwner']),
             'number': _number(value['number']), 'node_id': _text(value['id']),
             'state': value['state'], 'merged': value['merged'],
             'branch_repository': _repo(value['headRepository']['nameWithOwner']),
@@ -333,6 +338,10 @@ def _stored_item(item):
             extra=({'merged','branch_repository','branch','source_revision'} if field=='linked_prs'
                    else {'state_reason','updated_at','title_digest','body_digest'} if field=='related_issues'
                    else {'state_reason'})
+            if field == 'linked_prs' and isinstance(value,dict) and 'draft' in value:
+                if type(value['draft']) is not bool:
+                    raise RecordError('linked PR draft state is invalid')
+                extra.add('draft')
             if type(value) is not dict or set(value)!=base|extra:
                 raise RecordError('backlog relationship schema is invalid')
             if _repo(value['repository'])!=value['repository']:
@@ -444,7 +453,19 @@ def _classifications(snapshot, values):
     return result
 
 
-def select(snapshot, config, classifications):
+def owns_open_links(item, continuation, branch):
+    """A structural match only. Journal admission verifies who owns this continuation."""
+    if continuation is None or item['kind'] != 'issue' or item['number'] != continuation['issue']:
+        return False
+    opened = [pr for pr in item['linked_prs'] if pr['state'] == 'OPEN']
+    return bool(opened) and all(
+        pr['number'] == continuation['pr'] and pr['repository'] == item['repository']
+        and pr['branch_repository'] == item['repository'] and pr['branch'] == branch
+        and pr['branch'] == continuation['branch'] and pr['source_revision'] == continuation['head']
+        for pr in opened)
+
+
+def select(snapshot, config, classifications, *, continuation=None):
     """Select the next eligible item in this exact scope; grant no authority."""
     source = _snapshot(snapshot)
     policy = _policy(config)
@@ -488,7 +509,8 @@ def select(snapshot, config, classifications):
             reasons.append('source-incomplete')
         if item['assignees']:
             reasons.append('native-assignment-present')
-        if any(pr['state']=='OPEN' for pr in item['linked_prs']):
+        if (any(pr['state']=='OPEN' for pr in item['linked_prs'])
+                and not owns_open_links(item, continuation, fact['planned_branch'])):
             reasons.append('existing-open-pr')
         dependencies={(v['repository'],v['number']):v for v in item['dependencies']}
         for ref in fact['dependencies']:
@@ -510,6 +532,8 @@ def select(snapshot, config, classifications):
         return {'candidate':None,'held':held}
     rank,item,fact,branch=min(eligible,key=lambda value:value[0])
     selection={'snapshot':source,'classifications':[facts[k] for k in sorted(facts)],'policy':policy}
+    if continuation is not None:
+        selection['continuation'] = copy.deepcopy(continuation)
     candidate={key:copy.deepcopy(item[key]) for key in ('repository','kind','number','node_id',
                'source_revision','branch_repository','source_digest')}
     candidate.update(branch=branch,snapshot_digest=source['digest'],classification_digest=digest(
@@ -529,7 +553,8 @@ def validate_frozen_candidate(candidate, *, config=None):
         frozen_config={key:{'value':policy[name]} for name,key in POLICY_KEYS.items()}
         if config is not None and _policy(config)!=policy:
             raise Conflict('backlog selection policy changed')
-        expected=select(source,frozen_config,selection['classifications'])['candidate']
+        expected=select(source,frozen_config,selection['classifications'],
+                        continuation=selection.get('continuation'))['candidate']
         if expected is None or _payload(expected)!=_payload(candidate):
             raise Conflict('backlog candidate differs from its frozen selection')
     except (KeyError,TypeError,IndexError):

@@ -906,6 +906,10 @@ class RoyaltyRecords:
         decision = self.get_decision(decision_id)
         if decision['revision'] != expected_revision:
             raise Conflict('decision changed before the answer was recorded')
+        if isinstance(decision['payload'], dict) and decision['payload'].get('kind') == 'delivery.human-merge':
+            from .delivery import valid_merge_answer
+            if answered_by != 'owner' or not valid_merge_answer(answer):
+                raise Conflict('delivery merge needs an owner acceptance, rejection or explicit parked/rework return')
         if decision['state'] == 'answered':
             if (_payload(decision['answer']) != encoded or decision['owner_message'] != owner_message
                     or decision['answered_by'] != answered_by):

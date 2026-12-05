@@ -199,6 +199,9 @@ def _candidate_grant(records,project,grant_id,candidate,*,fresh_snapshot=None,fr
         checked=validate_frozen_candidate(candidate,config=config)
     if checked['repository']!=project or checked['branch_repository']!=project:
         raise Conflict('backlog candidate and physical writer must belong to the granted project')
+    if 'continuation' in checked['selection']:
+        from .delivery import verify_continuation
+        verify_continuation(records, project, grant_id, checked)
     refs=_references(checked['selection']['snapshot']['references'])
     if grant['payload']['references'] is not None and refs!=grant['payload']['references']:
         raise Conflict('candidate window differs from the exact granted reference allowlist')

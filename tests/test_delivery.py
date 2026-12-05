@@ -15,7 +15,7 @@ from monarchy.preferences import Preferences
 from monarchy.records import Conflict, RoyaltyRecords, RecordError
 from monarchy.supervision import Royalty
 from test_approval import source
-from test_backlog_selection import connection, native, NativeReads
+from test_backlog_selection import connection, linked_pr, native, NativeReads
 
 PROJECT = 'example/project'
 HEAD = 'a' * 40
@@ -372,7 +372,9 @@ class DeliveryTests(unittest.TestCase):
         self.activate()
         self.refill([1])
         self.observe(1, 'started', session=SESSION, native_ref='work/1')
-        self.observe(1, 'published', pr=10, head=HEAD, stopped_ref='stopped/1', watch_ref='pr/10')
+        self.observe(
+            1, 'published', pr=10, head=HEAD, base=BASE, stopped_ref='stopped/1', watch_ref='pr/10'
+        )
         self.refill([1, 2])
         self.register_task(
             'ordinary',
@@ -790,3 +792,336 @@ class DeliveryTests(unittest.TestCase):
         valid = Royalty(self.records).prepare_dispatch('successor-review')
         self.records.set_operation_state(valid['operation_id'], 'in_flight', expected_state='prepared')
         self.assertEqual(self.state()['lanes'][0]['dispatch_operation'], valid['operation_id'])
+
+    def publish_one(self, *, draft=False):
+        self.observe(1, 'started', session=SESSION, native_ref='work/1')
+        self.observe(
+            1,
+            'published',
+            pr=12,
+            head=HEAD,
+            base=BASE,
+            stopped_ref='stopped/1',
+            watch_ref='watch/12',
+            draft=draft,
+        )
+
+    def renew(self, references=None, cap=1):
+        backlog = Backlog(self.records)
+        decision = backlog.propose(PROJECT, owner_message='renew', builder_cap=cap, references=references)
+        self.records.answer_decision(
+            decision['decision_id'],
+            {'accept': True},
+            expected_revision=decision['revision'],
+            owner_message='owner-renew',
+        )
+        return backlog.apply(decision['decision_id'])['grant_id']
+
+    def test_regrant_recovers_settled_review_and_retains_uncertain_and_out_of_scope(self):
+        self.activate(cap=2)
+        self.refill([1, 2])
+        self.publish_one()
+        self.observe(2, 'uncertain', operation='native-attempt')
+        grant = self.renew(cap=2)
+        self.assertEqual(self.refill([1, 2])['selected'], [1])
+        one, two = self.state()['lanes']
+        self.assertEqual(one['grant'], grant)
+        self.assertEqual(two['grant_hold']['reason'], 'settle-prior-grant-reservation')
+        self.assertEqual(self.state()['charged'], 2)
+        with self.assertRaises(Conflict):
+            self.observe(1, 'started', session='review', native_ref='stale')
+        self.observe(1, 'started', session='review', native_ref='native/review', grant=grant)
+        self.observe(
+            2,
+            'reconciled',
+            operation='native-attempt',
+            readback='native/nonlaunch',
+            disposition='not-started',
+        )
+        self.observe(
+            2,
+            'settled-old-grant',
+            previous_grant=two['grant'],
+            current_grant=grant,
+            not_started_ref='native/ended',
+        )
+        narrow = self.renew([{'kind': 'issue', 'number': 3}], cap=2)
+        self.assertEqual(self.refill([3])['selected'], [3])
+        self.reopen()
+        one, two, three = self.state()['lanes']
+        self.assertEqual(two['grant_hold']['current'], narrow)
+        self.assertEqual(two['grant_hold']['reason'], 'outside-current-grant')
+        self.assertEqual(one['session'], 'review')
+        self.assertEqual(three['state'], 'selected')
+
+    def test_owned_linked_pr_rework_admission_and_foreign_links(self):
+        self.activate()
+        self.refill([1])
+        self.publish_one()
+        self.observe(1, 'findings', head=HEAD, reason='Fix regression', evidence='review/findings')
+        pr = linked_pr(12)
+        pr.update(headRefName='work/item-1', headRefOid=HEAD)
+        other = {**pr, 'number': 13}
+        foreign = self.native_input(1, 'Issue', closedByPullRequestsReferences=connection([pr, other]))
+        self.assertEqual(self.board.record('refill', self.params(**foreign))['selected'], [])
+        data = self.native_input(1, 'Issue', closedByPullRequestsReferences=connection([pr]))
+        self.assertEqual(self.board.record('refill', self.params(**data))['selected'], [1])
+        candidate = self.board.candidate(PROJECT, 1)
+        self.assertEqual(candidate['selection']['continuation']['pr'], 12)
+        binding = dict(
+            repo=PROJECT, session_id=SESSION, workspace_id='11111111-1111-4111-8111-111111111111'
+        )
+        task = dict(
+            task_id='rework',
+            repository=PROJECT,
+            owner=SESSION,
+            metadata={'binding': binding, 'brief': 'Rework the existing PR.'},
+        )
+        backlog = Backlog(self.records)
+        bound = backlog.bind(task, candidate, self.grant['grant_id'])
+        self.records.create_task('rework', PROJECT, SESSION, metadata=bound['metadata'])
+        op = backlog.prepare('rework', candidate, data['snapshot'])
+        self.records.set_operation_state(
+            op['operation_id'], 'in_flight', expected_state='prepared', backlog_snapshot=data['snapshot']
+        )
+        self.assertEqual(self.state()['charged'], 1)
+        from monarchy.backlog_selection import select
+        from monarchy.backlog import policy
+
+        config, _, _ = policy(self.records, PROJECT, current=True)
+        forged_data = self.native_input(2, 'Issue', closedByPullRequestsReferences=connection([pr]))
+        forged_data['classifications'][0]['planned_branch'] = 'work/item-1'
+        forged = select(
+            forged_data['snapshot'],
+            config,
+            forged_data['classifications'],
+            continuation={**candidate['selection']['continuation'], 'issue': 2},
+        )['candidate']
+        self.assertIsNotNone(forged)
+        with self.assertRaises(Conflict):
+            backlog.bind({**task, 'task_id': 'forged'}, forged, self.grant['grant_id'])
+
+    def test_human_answer_shapes_and_immutable_historical_clarification(self):
+        self.to_review()
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/end')
+        before = self.state()['lanes'][0]
+        did = before['decision_id']
+        for wrong in (
+            True,
+            {'accept': 1},
+            {'accept': True, 'note': 'ship'},
+            {'accept': True, 'disposition': 'rework'},
+            {'accept': False, 'disposition': 'merge'},
+            {'accept': False, 'note': 'later'},
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(RecordError):
+                self.records.answer_decision(did, wrong, expected_revision=1, owner_message='owner')
+        self.assertEqual(self.records.get_decision(did)['state'], 'pending')
+        legacy = {'accept': True, 'note': 'ship'}
+        # Restore a row created before answer-shape checking to exercise the upgrade path.
+        self.records._connection.execute(
+            "UPDATE decisions SET state='answered',answer=?,answered_by='owner',owner_message='old-owner' WHERE decision_id=?",
+            (json.dumps(legacy), did),
+        )
+        previous = self.records.get_decision(did)
+        self.reopen()
+        from monarchy.preferences import digest
+
+        self.observe(
+            1,
+            'clarify-answer',
+            decision_id=did,
+            packet_digest=digest(before['packet']),
+            head=HEAD,
+            base=BASE,
+            host_ref='pr/fresh',
+        )
+        current = self.state()['lanes'][0]
+        self.assertNotEqual(current['decision_id'], did)
+        self.assertEqual(current['packet'], before['packet'])
+        self.assertEqual(self.records.get_decision(did), previous)
+        self.assertEqual(self.records.get_decision(current['decision_id'])['payload']['clarifies'], did)
+        self.records.answer_decision(
+            current['decision_id'], {'accept': False}, expected_revision=1, owner_message='clarified'
+        )
+        self.observe(1, 'owner-return', head=HEAD, base=BASE, disposition='parked')
+
+    def test_closed_issue_recovery_preserves_history_and_fences_old_events(self):
+        self.activate()
+        self.refill([1])
+        self.publish_one()
+        self.observe(1, 'closed-without-merge', pr=12, head=HEAD, base=BASE, closed_ref='host/closed-12')
+        self.assertEqual(self.refill([1])['selected'], [])
+        params = dict(
+            grant=self.grant['grant_id'],
+            pr=12,
+            closed_ref='host/closed-12',
+            issue_ref='host/issue-open',
+            authorization_ref='confirmed-continuation',
+        )
+        with self.assertRaises(Conflict):
+            self.observe(1, 'reopen-issue', **{**params, 'pr': 16})
+        self.observe(1, 'reopen-issue', **params)
+        self.reopen()
+        lane = self.state()['lanes'][0]
+        archive = self.records.get_event(lane['prior_cycle'])
+        self.assertEqual(archive['payload']['pr'], 12)
+        self.assertEqual(archive['payload']['closed_ref'], 'host/closed-12')
+        self.assertEqual(self.refill([1])['selected'], [1])
+        with self.assertRaises(Conflict):
+            self.observe(
+                1, 'started', session=SESSION, native_ref='old-launch', grant=self.grant['grant_id']
+            )
+        self.observe(
+            1,
+            'started',
+            session=SESSION,
+            native_ref='fresh',
+            grant=self.grant['grant_id'],
+            cycle=lane['cycle'],
+        )
+        with self.assertRaises(Conflict):
+            self.observe(
+                1,
+                'published',
+                pr=12,
+                head=HEAD,
+                base=BASE,
+                stopped_ref='s',
+                watch_ref='old-watch',
+                cycle=lane['cycle'],
+            )
+        self.observe(
+            1,
+            'published',
+            pr=22,
+            head=HEAD,
+            base=BASE,
+            stopped_ref='s',
+            watch_ref='new-watch',
+            cycle=lane['cycle'],
+        )
+        self.assertEqual(self.state()['lanes'][0]['pr'], 22)
+
+    def test_draft_waits_for_positive_ready_readback_and_publish_requires_base(self):
+        self.activate()
+        self.refill([1])
+        self.observe(1, 'started', session=SESSION, native_ref='work/1')
+        with self.assertRaises(RecordError):
+            self.observe(1, 'published', pr=12, head=HEAD, stopped_ref='s', watch_ref='w')
+        self.observe(
+            1, 'published', pr=12, head=HEAD, base=BASE, stopped_ref='s', watch_ref='w', draft=True
+        )
+        self.assertEqual(self.refill([1])['selected'], [])
+        pr = linked_pr(12)
+        pr.update(headRefName='work/item-1', headRefOid=HEAD)
+        for draft, selected in ((None, []), (True, []), (False, [1])):
+            if draft is not None:
+                pr['isDraft'] = draft
+            data = self.native_input(1, 'Issue', closedByPullRequestsReferences=connection([pr]))
+            self.assertEqual(self.board.record('refill', self.params(**data))['selected'], selected)
+
+    def test_pending_packet_invalidated_by_draft_in_issue_only_read(self):
+        self.to_review()
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/end')
+        did = self.state()['lanes'][0]['decision_id']
+        pr = linked_pr(12)
+        pr.update(headRefName='work/item-1', headRefOid=HEAD, isDraft=True)
+        data = self.native_input(1, 'Issue', closedByPullRequestsReferences=connection([pr]))
+        self.assertEqual(self.board.record('refill', self.params(**data))['selected'], [])
+        self.assertEqual(self.records.get_decision(did)['state'], 'superseded')
+        self.assertEqual(self.refill([1])['selected'], [])
+
+    def test_external_merge_is_accounted_for_without_an_owner_approval(self):
+        self.to_review()
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/end')
+        did = self.state()['lanes'][0]['decision_id']
+        self.observe(
+            1,
+            'external-merge',
+            pr=12,
+            head=HEAD,
+            base=BASE,
+            merge_ref='host/merge',
+            merge_commit='c' * 40,
+        )
+        self.reopen()
+        lane = self.state()['lanes'][0]
+        self.assertEqual(
+            (lane['state'], lane['approval']), ('externally-merged', 'no-matching-owner-approval')
+        )
+        self.assertEqual(lane['prior_decision_id'], did)
+        self.assertEqual(self.records.get_decision(did)['state'], 'superseded')
+
+    def test_renewed_unstarted_reservation_can_rebind_at_normal_prepare_and_admission(self):
+        self.activate()
+        self.refill([1])
+        old = self.grant['grant_id']
+        grant = self.renew()
+        self.refill([1])
+        self.observe(
+            1,
+            'settled-old-grant',
+            previous_grant=old,
+            current_grant=grant,
+            not_started_ref='native/no-writer',
+        )
+        self.assertEqual(self.refill([1])['selected'], [1])
+        self.observe(1, 'started', session=SESSION, native_ref='build', grant=grant)
+        self.observe(
+            1, 'published', pr=12, head=HEAD, base=BASE, stopped_ref='stopped', watch_ref='PR/watch'
+        )
+        self.refill([1])
+        latest = self.renew(cap=2)
+        self.refill([1])
+        self.assertEqual(
+            self.state()['lanes'][0]['grant_hold']['reason'], 'settle-prior-grant-reservation'
+        )
+        self.observe(
+            1,
+            'settled-old-grant',
+            previous_grant=grant,
+            current_grant=latest,
+            not_started_ref='native/no-reviewer',
+        )
+        self.assertEqual(self.refill([1])['selected'], [1])
+        reviewer = '00000003-2222-4222-8222-222222222222'
+        self.register_task(
+            'fresh-review',
+            reviewer,
+            dict(execution_mode='read-only', delivery_lane=1, delivery_grant=latest),
+        )
+        op = Royalty(self.records).prepare_dispatch('fresh-review')
+        self.records.set_operation_state(op['operation_id'], 'in_flight', expected_state='prepared')
+        self.assertEqual(self.state()['lanes'][0]['dispatch_operation'], op['operation_id'])
+
+    def test_native_merge_without_approval_cannot_be_relabeled_closed(self):
+        self.to_review()
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/end')
+        did = self.state()['lanes'][0]['decision_id']
+        data = self.native_input(
+            12,
+            'PullRequest',
+            headRefOid=HEAD,
+            baseRefOid=BASE,
+            headRefName='work/item-1',
+            state='MERGED',
+            merged=True,
+        )
+        self.board.record('refill', self.params(**data))
+        self.reopen()
+        self.assertIn('unapproved_merge_seen', self.state()['lanes'][0])
+        self.assertEqual(self.records.get_decision(did)['state'], 'superseded')
+        with self.assertRaises(Conflict):
+            self.observe(1, 'closed-without-merge', pr=12, head=HEAD, base=BASE, closed_ref='late/close')
+        self.observe(
+            1,
+            'external-merge',
+            pr=12,
+            head=HEAD,
+            base=BASE,
+            merge_ref='host/merge',
+            merge_commit='d' * 40,
+        )
+        with self.assertRaises(Conflict):
+            self.observe(1, 'closed-without-merge', pr=12, head=HEAD, base=BASE, closed_ref='late/close')

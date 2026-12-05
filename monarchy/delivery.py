@@ -6,7 +6,14 @@ from datetime import datetime, timezone
 
 from .approval import _checks
 from .backlog import Backlog, _references, policy, project_name
-from .backlog_selection import MAX_SNAPSHOT_AGE_SECONDS, _at, _snapshot, select, validate_candidate
+from .backlog_selection import (
+    MAX_SNAPSHOT_AGE_SECONDS,
+    _at,
+    _snapshot,
+    owns_open_links,
+    select,
+    validate_candidate,
+)
 from .preferences import REVISION, accepted, digest
 from .records import Conflict, RecordError, _now, _payload, owner_answered
 
@@ -81,6 +88,16 @@ def _matches_branch(project, lane, repository, branch):
     branch = _text(branch, 'native head branch')
     ref = branch if branch.startswith('refs/heads/') else 'refs/heads/' + branch
     return project_name(repository) == project and ref == lane['branch']
+
+
+def valid_merge_answer(answer):
+    if type(answer) is not dict or type(answer.get('accept')) is not bool:
+        return False
+    return set(answer) == {'accept'} or (
+        set(answer) == {'accept', 'disposition'}
+        and answer['accept'] is False
+        and answer['disposition'] in ('parked', 'rework')
+    )
 
 
 def _human_checks(data, project, lane, required):
@@ -246,6 +263,38 @@ def _identities(lane, graph):
     return known
 
 
+def _owned_pr(lane):
+    if lane['kind'] != 'issue' or not lane.get('pr') or not lane.get('watch_ref'):
+        return None
+    return {
+        'issue': lane['number'],
+        'pr': lane['pr'],
+        'branch': lane['branch'].removeprefix('refs/heads/'),
+        'head': lane['head'],
+    }
+
+
+def verify_continuation(records, project, grant_id, candidate):
+    """Authorize a normal backlog binding or admission against the exact current journal lane."""
+    continuation = candidate['selection']['continuation']
+    row = records._connection.execute(
+        'SELECT data FROM delivery_lanes WHERE project=? AND number=?', (project, candidate['number'])
+    ).fetchone()
+    lane = json.loads(row[0]) if row else {}
+    if (
+        not lane
+        or not continuation
+        or lane['state'] not in {'selected', 'running'}
+        or lane['candidate_id'] != candidate['candidate_id']
+        or lane['grant'] != grant_id
+        or lane.get('identity_conflict')
+        or lane.get('eligibility_holds')
+        or lane.get('grant_hold')
+        or _owned_pr(lane) != continuation
+    ):
+        raise Conflict('only the current delivery writer may continue its own already published PR')
+
+
 def _lane_holds(project, lane, inventory, holds):
     observed = [inventory[number] for number in {lane['number'], lane.get('pr')} if number in inventory]
     if not observed:
@@ -253,12 +302,8 @@ def _lane_holds(project, lane, inventory, holds):
     reasons = set()
     for item in observed:
         item_reasons = set(holds.get(item['number'], ()))
-        if item['kind'] == 'issue' and item['linked_prs'] and lane.get('pr'):
-            if all(
-                link['number'] == lane['pr'] and link['repository'] == project
-                for link in item['linked_prs']
-            ):
-                item_reasons.discard('existing-open-pr')
+        if owns_open_links(item, _owned_pr(lane), lane['branch'].removeprefix('refs/heads/')):
+            item_reasons.discard('existing-open-pr')
         if item['state'] != 'OPEN' or item['branch_repository'] != project:
             item_reasons.add('source-ineligible')
         reasons.update(item_reasons)
@@ -413,7 +458,11 @@ class Delivery:
         for fact in continuation:
             if fact['reference']['number'] not in {lane['number'], lane.get('pr')}:
                 fact['ownership'] = 'owned'
-        candidate = select(snapshot, config, continuation)['candidate']
+        owned = _owned_pr(lane)
+        # Use normal PR selection whenever the PR is in the current native inventory.
+        if owned and any(item['number'] == owned['pr'] for item in snapshot['items']):
+            owned = None
+        candidate = select(snapshot, config, continuation, continuation=owned)['candidate']
         if candidate is None or 'refs/heads/' + candidate['branch'] != lane['branch']:
             return False
         validate_candidate(candidate, snapshot, config=config)
@@ -424,6 +473,37 @@ class Delivery:
         )
         self._save(project, lane)
         return True
+
+    def _renew_lane(self, project, lane, grant, inventory, req):
+        if lane['grant'] == grant['grant_id'] or lane['state'] in {
+            'merged',
+            'closed',
+            'externally-merged',
+        }:
+            return
+        scope = grant['payload']['references']
+        original = {'kind': lane['kind'], 'number': lane['number']}
+        if scope is not None and original not in scope:
+            reason = 'outside-current-grant'
+        elif lane['state'] in CHARGED or lane.get('dispatch_operation') or lane.get('dispatch_session'):
+            reason = 'settle-prior-grant-reservation'
+        elif original['number'] not in inventory:
+            reason = 'read-original-granted-item'
+        else:
+            lane['previous_grant'] = lane['grant']
+            lane['grant'] = grant['grant_id']
+            lane['grant_epoch'] = grant['grant_id']
+            lane.pop('grant_hold', None)
+            self._save(project, lane)
+            return
+        lane['grant_hold'] = {
+            'reason': reason,
+            'previous': lane['grant'],
+            'current': grant['grant_id'],
+            'owner': req['host'],
+            'wake': req['wake'],
+        }
+        self._save(project, lane)
 
     def _refill(self, project, req):
         _fields(
@@ -499,24 +579,76 @@ class Delivery:
         graph = _aliases(project, inventory)
         eligible = {}
         for lane in lanes:
+            self._renew_lane(project, lane, grant, inventory, req)
             pr = inventory.get(lane.get('pr'))
-            if pr and (
-                pr['kind'] != 'pull-request'
-                or not _matches_branch(project, lane, pr['branch_repository'], pr['branch'])
-            ):
+            issue = inventory.get(lane['number'])
+            linked = next(
+                (
+                    link
+                    for link in (issue or {}).get('linked_prs', [])
+                    if link['number'] == lane.get('pr') and link['repository'] == project
+                ),
+                None,
+            )
+            views = [v for v in (pr, linked) if v]
+            if views:
+                previous_at = lane.get('pr_read_at')
+                observed_at = _at(snapshot['observed_at'])
+                view_digest = digest(views)
+                if previous_at and (
+                    observed_at < previous_at
+                    or observed_at == previous_at
+                    and view_digest != lane['pr_view_digest']
+                ):
+                    raise Conflict(
+                        'older or conflicting native PR readback cannot replace newer evidence'
+                    )
+                lane.update(pr_read_at=observed_at, pr_view_digest=view_digest)
+                self._save(project, lane)
+            conflict = next(
+                (
+                    v
+                    for v in views
+                    if v.get('kind', 'pull-request') != 'pull-request'
+                    or not _matches_branch(project, lane, v['branch_repository'], v['branch'])
+                ),
+                None,
+            )
+            if not conflict and len({v['source_revision'] for v in views}) > 1:
+                conflict = linked
+            if conflict:
                 lane['identity_conflict'] = {
                     'event': req['event'],
-                    'repository': pr['branch_repository'],
-                    'branch': pr['branch'],
+                    'repository': conflict['branch_repository'],
+                    'branch': conflict['branch'],
                     'pr': lane['pr'],
                 }
                 if lane['state'] == 'human-review':
                     self._invalidate(lane)
                     lane.update(state='awaiting-review', owner=req['host'])
                 self._save(project, lane)
-            elif pr and lane.pop('identity_conflict', None):
+            elif views and lane.pop('identity_conflict', None):
                 self._save(project, lane)
             reasons = _lane_holds(project, lane, inventory, holds)
+            if lane.get('unapproved_merge_seen'):
+                reasons.append('reconcile-observed-external-merge')
+            if lane.get('grant_hold'):
+                reasons.append(lane['grant_hold']['reason'])
+            drafts = [view['draft'] for view in views if 'draft' in view]
+            if drafts and not lane.get('identity_conflict'):
+                lane['draft'] = any(drafts)
+                if lane['draft'] and lane['state'] == 'human-review':
+                    self._invalidate(lane)
+                    lane.update(
+                        state='awaiting-review', owner=req['host'], event=req['event'], wake=req['wake']
+                    )
+                self._save(project, lane)
+            if (
+                lane.get('draft')
+                and not lane.get('local_candidate')
+                and lane['state'] in {'awaiting-review', 'review-reserved'}
+            ):
+                reasons.append('draft-awaiting-publication')
             if lane.get('identity_conflict'):
                 reasons.append('pr-branch-custody-conflict')
             if lane['state'] == 'selected' and not reasons:
@@ -528,21 +660,28 @@ class Delivery:
                         reasons.append('continuation-branch-changed')
             eligible[lane['number']] = not reasons
             reservation = lane.get('prior') if lane['state'] == 'uncertain' else lane['state']
-            if reservation in {'selected', 'review-reserved'} and reasons != lane.get(
-                'eligibility_holds', []
-            ):
+            if reservation in {
+                'selected',
+                'review-reserved',
+                'awaiting-review',
+                'rework',
+            } and reasons != lane.get('eligibility_holds', []):
                 lane['eligibility_holds'] = reasons
                 self._save(project, lane)
             aliases = sorted(_identities(lane, graph) - {lane['number']})
             if aliases != lane.get('aliases', []):
                 lane['aliases'] = aliases
                 self._save(project, lane)
-            pr = inventory.get(lane.get('pr'))
+            if pr is None and linked:
+                pr = {**linked, 'kind': 'pull-request'}
+                if linked['source_revision'] != lane['head']:
+                    # The issue-side link carries no current base revision. Require a full PR readback.
+                    pr['base_revision'] = None
             if (
                 lane.get('identity_conflict')
                 or not pr
                 or pr['kind'] != 'pull-request'
-                or lane['state'] in {'closed', 'merged'}
+                or lane['state'] in {'closed', 'merged', 'externally-merged'}
             ):
                 continue
             changed = (
@@ -550,11 +689,21 @@ class Delivery:
                 or pr.get('base_revision') is not None
                 and lane.get('base') != pr['base_revision']
             )
+            if pr['merged']:
+                decision = (
+                    self.records.get_decision(lane['decision_id']) if lane.get('decision_id') else None
+                )
+                if (
+                    changed
+                    or not decision
+                    or not owner_answered(decision)
+                    or not accepted(decision['answer'])
+                ):
+                    lane['unapproved_merge_seen'] = req['event']
+                    self._save(project, lane)
             if changed or pr['state'] != 'OPEN' or pr.get('draft') is True:
                 if lane['state'] == 'human-review' and not (
-                    pr['merged']
-                    and not changed
-                    and owner_answered(self.records.get_decision(lane['decision_id']))
+                    pr['merged'] and not changed and not lane.get('unapproved_merge_seen')
                 ):
                     self._invalidate(lane)
                     lane.update(
@@ -570,13 +719,34 @@ class Delivery:
         cap = grant['payload']['builder_cap']
         free = max(0, cap - self._capacity(project, lanes, occupied))
         selected = []
-        # Review and rework obligations already accepted by this host share the same slots.
-        for lane in lanes:
+        # Already accepted return obligations take precedence over new starts. Among returns use
+        # project selection order, current priority and size, then the original item number.
+        order = config['backlog.selection_order']['value']
+        ranks = {
+            fact['reference']['number']: (order.index(fact['bucket']), fact['priority'], fact['size'])
+            for fact in facts
+            if fact['bucket'] in order and fact['priority'] is not None and fact['size'] is not None
+        }
+
+        def return_rank(lane):
+            return min(
+                (ranks[n] for n in (lane['number'], lane.get('pr')) if n in ranks),
+                default=(len(order), 0, 0),
+            ) + (lane['number'],)
+
+        for lane in sorted(lanes, key=return_rank):
             if not free:
                 break
             if (
                 eligible[lane['number']]
                 and lane['state'] in {'awaiting-review', 'rework'}
+                and not lane.get('unapproved_merge_seen')
+                and not (
+                    lane['state'] == 'awaiting-review'
+                    and lane.get('pr')
+                    and not lane.get('base')
+                    and not lane.get('local_candidate')
+                )
                 and lane['grant'] == grant['grant_id']
                 and lane['capability'] not in pending
             ):
@@ -595,7 +765,11 @@ class Delivery:
                 selected.append(lane['number'])
                 free -= 1
         numbers = {n for lane in lanes for n in _identities(lane, graph)}
-        branches = {lane['branch'] for lane in lanes if lane['state'] not in {'closed', 'merged'}}
+        branches = {
+            lane['branch']
+            for lane in lanes
+            if lane['state'] not in {'closed', 'merged', 'externally-merged'}
+        }
         branches.update(
             r[0]
             for r in self.db.execute(
@@ -649,6 +823,7 @@ class Delivery:
                 'pr': number if candidate['kind'] == 'pull-request' else None,
                 'head': candidate['source_revision'] if candidate['kind'] == 'pull-request' else None,
                 'base': inventory[number].get('base_revision'),
+                'draft': inventory[number].get('draft'),
                 'capability': capabilities.get(str(number), capability),
                 'wake': req['wake'],
                 'event': req['event'],
@@ -677,6 +852,9 @@ class Delivery:
             'cap': cap,
             'unknown_custody': unknown_custody,
             'capability_holds': sorted(pending),
+            'grant_holds': {
+                str(lane['number']): lane['grant_hold'] for lane in lanes if lane.get('grant_hold')
+            },
         }
         self.db.execute('UPDATE delivery_boards SET scan=? WHERE project=?', (_payload(scan), project))
         return {
@@ -755,6 +933,7 @@ class Delivery:
             cap = grant['payload']['builder_cap']
             if (
                 lane.get('identity_conflict')
+                or lane.get('unapproved_merge_seen')
                 or lane.get('eligibility_holds')
                 or lane['grant'] != grant['grant_id']
                 or lane['capability'] in self._prerequisites(project)
@@ -822,6 +1001,8 @@ class Delivery:
         obs = obs.copy()
         kind = obs['kind']
         state = lane['state']
+        if lane.get('cycle') and obs.pop('cycle', None) != lane['cycle']:
+            raise Conflict('observation must belong to the current reopened issue cycle')
         if state in {'running', 'reviewing'} or (state == 'uncertain' and lane.get('assignment')):
             if obs.pop('assignment', None) != lane.get('assignment'):
                 raise Conflict('return or reconciliation belongs to a different native assignment')
@@ -829,8 +1010,40 @@ class Delivery:
             if obs.pop('previous', None) != {'head': lane.get('head'), 'base': lane.get('base')}:
                 raise Conflict('PR update must name the previously observed base and head')
         result = {}
-        if kind == 'started' and state in {'selected', 'review-reserved'}:
-            _fields(obs, ['kind', 'session', 'native_ref'])
+        if lane.get('unapproved_merge_seen') and kind in {
+            'closed-without-merge',
+            'reopen-issue',
+            'review-ready',
+            'clarify-answer',
+            'merged',
+        }:
+            raise Conflict(
+                'reconcile the observed external merge before recording a conflicting disposition'
+            )
+        if kind == 'settled-old-grant' and state in {'selected', 'review-reserved'}:
+            _fields(obs, ['kind', 'previous_grant', 'current_grant', 'not_started_ref'])
+            grant = self._grant(project)
+            if (
+                obs['previous_grant'] != lane['grant']
+                or obs['current_grant'] != grant['grant_id']
+                or lane['grant'] == grant['grant_id']
+            ):
+                raise Conflict('reconcile the displaced grant against current owner authority')
+            if (
+                lane.get('dispatch_operation')
+                and self.records.get_operation(lane['dispatch_operation'])['state'] != 'failed'
+            ):
+                raise Conflict('resolve the prior grant operation before releasing the reservation')
+            self._settled(project, lane, obs['not_started_ref'])
+            lane.update(
+                state='rework' if state == 'selected' else 'awaiting-review',
+                owner=req['host'],
+                nonlaunch_ref=obs['not_started_ref'],
+            )
+        elif kind == 'started' and state in {'selected', 'review-reserved'}:
+            _fields(obs, ['kind', 'session', 'native_ref'], ['grant'])
+            if lane.get('grant_epoch') and obs.get('grant') != lane['grant']:
+                raise Conflict('native assignment must identify the renewed grant')
             self._start(project, lane, req, obs)
         elif kind == 'uncertain' and state in CHARGED - {'uncertain'}:
             _fields(obs, ['kind', 'operation'])
@@ -963,9 +1176,20 @@ class Delivery:
         elif kind == 'published' and state in {'running', 'publication'}:
             _fields(
                 obs,
-                ['kind', 'pr', 'head', 'stopped_ref', 'watch_ref', 'head_repository', 'head_branch'],
-                ['base'],
+                [
+                    'kind',
+                    'pr',
+                    'head',
+                    'base',
+                    'stopped_ref',
+                    'watch_ref',
+                    'head_repository',
+                    'head_branch',
+                ],
+                ['draft'],
             )
+            if 'draft' in obs and type(obs['draft']) is not bool:
+                raise RecordError('publication draft readback must be boolean')
             if not _matches_branch(project, lane, obs['head_repository'], obs['head_branch']):
                 raise Conflict('published PR head repository and branch must match the assigned branch')
             self._settled(project, lane, obs['stopped_ref'])
@@ -978,7 +1202,8 @@ class Delivery:
             lane.pop('local_candidate', None)
             pr = _number(obs['pr'])
             if (
-                lane.get('pr') not in (None, pr)
+                pr in lane.get('retired_prs', [])
+                or lane.get('pr') not in (None, pr)
                 or (lane['kind'] == 'issue' and pr == number)
                 or any(r['number'] != number and pr in (r['number'], r['pr']) for r in rows)
             ):
@@ -987,7 +1212,8 @@ class Delivery:
                 state='awaiting-review',
                 pr=pr,
                 head=_sha(obs['head']),
-                base=_sha(obs['base']) if 'base' in obs else None,
+                base=_sha(obs['base']),
+                draft=lane.get('draft', False) or obs.get('draft', False),
                 session=None,
                 owner=req['host'],
                 watch_ref=_text(obs['watch_ref'], 'registered PR watch'),
@@ -995,31 +1221,39 @@ class Delivery:
                 head_branch=lane['branch'],
             )
         elif kind == 'review-ready' and state == 'reviewing' and not lane.get('local_candidate'):
+            if (
+                lane.get('unapproved_merge_seen')
+                or lane.get('draft')
+                or lane['grant'] != self._grant(project)['grant_id']
+            ):
+                raise Conflict('review packet requires a ready PR and current scoped grant')
             _fields(obs, ['kind', 'packet', 'stopped_ref'])
             self._settled(project, lane, obs['stopped_ref'])
             config, _, _ = policy(self.records, project, current=True)
             packet = _packet(obs['packet'], project, lane, config['project.required_checks']['value'])
-            decision_id = 'delivery.merge.' + digest(
-                [project, number, lane['head'], req['event'], packet]
-            )
-            task_id = self.records._system_task('delivery', 'delivery-review')
-            decision = {
-                'kind': 'delivery.human-merge',
-                'project': project,
-                'pr': lane['pr'],
-                'head': lane['head'],
-                'base': lane['base'],
-                'packet_digest': digest(packet),
-                'question': packet['decision'],
-                'generation': 1,
-            }
-            self.db.execute(
-                "INSERT INTO decisions(decision_id,revision,task_id,payload,state,created_at) "
-                "VALUES(?,1,?,?,'pending',?)",
-                (decision_id, task_id, _payload(decision), _now()),
-            )
-            lane.update(
-                state='human-review', owner='owner', session=None, packet=packet, decision_id=decision_id
+            self._open_human_decision(project, lane, packet, req['event'])
+        elif kind == 'clarify-answer' and state == 'human-review':
+            _fields(obs, ['kind', 'decision_id', 'packet_digest', 'head', 'base', 'host_ref'])
+            previous = self.records.get_decision(lane['decision_id'])
+            if (
+                obs['decision_id'] != lane['decision_id']
+                or not owner_answered(previous)
+                or valid_merge_answer(previous['answer'])
+                or obs['packet_digest'] != digest(lane['packet'])
+                or previous['payload'].get('packet_digest') != obs['packet_digest']
+                or obs['head'] != lane['head']
+                or obs['base'] != lane['base']
+            ):
+                raise Conflict(
+                    'clarify only an unrecognized historical owner answer to the same verified packet'
+                )
+            self._open_human_decision(
+                project,
+                lane,
+                lane['packet'],
+                req['event'],
+                clarifies=previous['decision_id'],
+                host_ref=_text(obs['host_ref'], 'current PR readback'),
             )
         elif kind == 'owner-return' and state == 'human-review':
             _fields(obs, ['kind', 'head', 'base', 'disposition'])
@@ -1027,8 +1261,8 @@ class Delivery:
             answer = decision.get('answer')
             if (
                 not owner_answered(decision)
-                or type(answer) is not dict
-                or answer.get('accept') is not False
+                or not valid_merge_answer(answer)
+                or answer['accept'] is not False
                 or obs['head'] != lane['head']
                 or obs['base'] != lane['base']
                 or obs['disposition'] not in {'parked', 'rework'}
@@ -1038,7 +1272,11 @@ class Delivery:
             lane['owner_return'] = lane['decision_id']
             self._invalidate(lane)
             lane.update(state=obs['disposition'], owner=req['host'], resume_review=False)
-        elif kind == 'closed-without-merge' and lane.get('pr') and state not in {'closed', 'merged'}:
+        elif (
+            kind == 'closed-without-merge'
+            and lane.get('pr')
+            and state not in {'closed', 'merged', 'externally-merged'}
+        ):
             _fields(obs, ['kind', 'pr', 'head', 'base', 'closed_ref'], ['stopped_ref'])
             if state == 'uncertain':
                 raise Conflict('reconcile the original operation before reporting closure')
@@ -1047,12 +1285,90 @@ class Delivery:
             if obs['pr'] != lane['pr'] or obs['head'] != lane['head'] or obs['base'] != lane.get('base'):
                 raise Conflict('closure must refer to the observed PR and base and head')
             if state == 'human-review':
+                lane['closed_decision_id'] = lane['decision_id']
                 self._invalidate(lane)
             lane.update(
                 state='closed',
                 owner=req['host'],
                 session=None,
                 closed_ref=_text(obs['closed_ref'], 'observed closure without merge'),
+            )
+        elif kind == 'reopen-issue' and state == 'closed' and lane['kind'] == 'issue':
+            _fields(obs, ['kind', 'pr', 'closed_ref', 'grant', 'issue_ref', 'authorization_ref'])
+            grant = self._grant(project)
+            scope = grant['payload']['references']
+            if (
+                obs['pr'] != lane['pr']
+                or obs['closed_ref'] != lane['closed_ref']
+                or obs['grant'] != grant['grant_id']
+                or scope is not None
+                and {'kind': 'issue', 'number': number} not in scope
+            ):
+                raise Conflict(
+                    'reopen requires the original closure and current authority covering the issue'
+                )
+            evidence = _text(obs['issue_ref'], 'native open issue readback')
+            authority = _text(obs['authorization_ref'], 'authorized continuation')
+            archive_id = 'delivery.cycle.' + digest([project, number, req['event']])
+            task = self.records._system_task('delivery', 'delivery-review')
+            self.db.execute(
+                "INSERT INTO events(event_id,task_id,generation,actor,kind,payload,created_at)"
+                " VALUES(?,?,1,?,'delivery.closed-cycle',?,?)",
+                (archive_id, task, self.records.get_task(task)['owner'], _payload(lane), _now()),
+            )
+            for key in (
+                'closed_ref',
+                'closed_decision_id',
+                'owner_return',
+                'watch_ref',
+                'head_repository',
+                'head_branch',
+                'grant_hold',
+                'identity_conflict',
+                'prepublication_review',
+                'local_candidate',
+            ):
+                lane.pop(key, None)
+            retired = sorted(set(lane.get('retired_prs', [])) | {lane['pr']})
+            lane.update(
+                state='rework',
+                owner=req['host'],
+                cycle=req['event'],
+                prior_cycle=archive_id,
+                issue_ref=evidence,
+                authorization_ref=authority,
+                grant=grant['grant_id'],
+                grant_epoch=grant['grant_id'],
+                pr=None,
+                head=None,
+                base=None,
+                draft=False,
+                retired_prs=retired,
+                aliases=sorted(set(lane.get('aliases', [])) | set(retired)),
+            )
+        elif (
+            kind == 'external-merge'
+            and lane.get('pr')
+            and state not in {'merged', 'closed', 'externally-merged', 'uncertain'}
+        ):
+            _fields(obs, ['kind', 'pr', 'head', 'base', 'merge_ref', 'merge_commit'], ['stopped_ref'])
+            if state in CHARGED:
+                self._settled(project, lane, obs.get('stopped_ref'))
+            if obs['pr'] != lane['pr'] or obs['head'] != lane['head'] or obs['base'] != lane.get('base'):
+                raise Conflict('external merge readback differs from the tracked PR and revisions')
+            if state == 'human-review':
+                decision = self.records.get_decision(lane['decision_id'])
+                if owner_answered(decision) and accepted(decision['answer']):
+                    raise Conflict('record the matching authorized merge through its owner decision')
+                lane['prior_decision_id'] = lane['decision_id']
+                self._invalidate(lane)
+            lane.update(
+                state='externally-merged',
+                approval='no-matching-owner-approval',
+                owner=req['host'],
+                session=None,
+                merge_ref=_text(obs['merge_ref'], 'native merge receipt'),
+                merge_commit=_sha(obs['merge_commit']),
             )
         elif kind == 'merged' and state == 'human-review':
             _fields(obs, ['kind', 'pr', 'approved_head', 'approved_base', 'merge_ref', 'merge_commit'])
@@ -1150,6 +1466,30 @@ class Delivery:
         self._save(project, lane)
         return {'number': number, 'state': lane['state'], **result}
 
+    def _open_human_decision(self, project, lane, packet, event, *, clarifies=None, host_ref=None):
+        decision_id = 'delivery.merge.' + digest([project, lane['number'], lane['head'], event, packet])
+        task_id = self.records._system_task('delivery', 'delivery-review')
+        decision = {
+            'kind': 'delivery.human-merge',
+            'project': project,
+            'pr': lane['pr'],
+            'head': lane['head'],
+            'base': lane['base'],
+            'packet_digest': digest(packet),
+            'question': packet['decision'],
+            'generation': 1,
+        }
+        if clarifies:
+            decision.update(clarifies=clarifies, clarification_ref=host_ref)
+        self.db.execute(
+            "INSERT INTO decisions(decision_id,revision,task_id,payload,state,created_at) "
+            "VALUES(?,1,?,?,'pending',?)",
+            (decision_id, task_id, _payload(decision), _now()),
+        )
+        lane.update(
+            state='human-review', owner='owner', session=None, packet=packet, decision_id=decision_id
+        )
+
     def _invalidate(self, lane):
         self.db.execute(
             "UPDATE decisions SET state='superseded' WHERE decision_id=? AND state='pending'",
@@ -1180,7 +1520,9 @@ class Delivery:
             _text(req[key], key)
         lanes = self._lanes(project)
         expected = {
-            str(row['number']): row['event'] for row in lanes if row['state'] not in {'closed', 'merged'}
+            str(row['number']): row['event']
+            for row in lanes
+            if row['state'] not in {'closed', 'merged', 'externally-merged'}
         }
         if req['verified_lane_events'] != expected or any(row['state'] == 'uncertain' for row in lanes):
             raise Conflict('verify each retained lane and reconcile uncertain effects before succession')
@@ -1238,8 +1580,20 @@ def supervise_dispatch(records, operation, task, *, prepare):
     if lane_number is not None and lane is None:
         raise Conflict('dispatch references an unknown delivery lane')
     if lane is not None:
-        if lane.get('identity_conflict') or lane.get('eligibility_holds'):
+        if lane.get('cycle') and task['metadata'].get('delivery_cycle') != lane['cycle']:
+            raise Conflict('task must bind the reopened issue cycle')
+        if (
+            lane.get('identity_conflict')
+            or lane.get('unapproved_merge_seen')
+            or lane.get('eligibility_holds')
+        ):
             raise Conflict('delivery reservation needs a fresh eligible inventory')
+        if lane.get('grant_epoch'):
+            assignment_grant = task['metadata'].get('backlog', {}).get('grant_id') or task[
+                'metadata'
+            ].get('delivery_grant')
+            if assignment_grant != lane['grant']:
+                raise Conflict('assignment must explicitly bind to the renewed delivery grant')
         if lane['capability'] in board._prerequisites(project):
             raise Conflict('delivery host capability is held')
         grant = board._grant(project)
