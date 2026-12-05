@@ -14,6 +14,7 @@ Uncertain writes or cancellations, and reconciliation owner:
 Quiescence evidence:
 Durable artifacts and access:
 Assignment reference:
+T3 profile, when selected — fixed parent, completed child task/run, parent receipt, PR watch and outstanding endpoint:
 Successor's independent verification:
 Acceptance time and remaining holds:
 

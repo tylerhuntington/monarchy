@@ -357,7 +357,9 @@ class Delivery:
                 row['session_id'],
             )
         for lane in lanes:
-            if lane['state'] in CHARGED:
+            if lane.get('stage_assignment'):
+                keys.add(lane['stage_assignment']['thread'])
+            elif lane['state'] in CHARGED:
                 writer = custody.get(lane['branch'])
                 if (
                     writer
@@ -409,18 +411,41 @@ class Delivery:
             raise RecordError('delivery requires a board revision')
         _wake(request['wake'])
         request_hash = digest([action, encoded])
+        from . import issue_parent
         with self.records._transaction():
             board = self._board(project)
+            t3 = issue_parent.selected(self.records)
+            evidence = issue_parent.readback(self.records, action, request) if t3 else None
+            if t3 and board:
+                scope = json.loads(board['scan']).get('t3_scope')
+                if scope and any(evidence[k] != v for k, v in scope.items()):
+                    raise Conflict('coordinator event belongs to another native project')
             prior = self.db.execute(
                 'SELECT * FROM delivery_receipts WHERE project=? AND event=?', (project, event)
             ).fetchone()
             if prior:
                 if prior['request_hash'] != request_hash:
                     raise Conflict('event identity already used for a different observation')
-                return {'revision': prior['revision'], 'replayed': True}
+                ack = {'revision': prior['revision'], 'replayed': True}
+                if action in ('reserve', 'bind-parent'):
+                    lane = next(r for r in self._lanes(project) if r['number'] == request['number'])
+                    ack['parent'] = lane['issue_parent']
+                return ack
             if board and board['host'] != host:
                 raise Conflict('only the recorded host owns this board')
             if expected != (board['revision'] if board else 0):
+                # Concurrent scans may have read the same revision. An already
+                # reserved identity can be returned without advancing the board.
+                if t3 and action == 'reserve' and board and expected < board['revision']:
+                    _fields(request, ['number', 'host', 'event', 'revision', 'wake', 'project'])
+                    number = _number(request['number'])
+                    binding = next((r.get('issue_parent') for r in self._lanes(project)
+                                    if r['number'] == number), None)
+                    if binding:
+                        issue_parent.check_scope(binding, evidence)
+                        self.db.execute('INSERT INTO delivery_receipts VALUES(?,?,?,?)',
+                                        (project, event, request_hash, board['revision']))
+                        return {'revision': board['revision'], 'parent': binding}
                 raise Conflict('board changed; recover the current board before proceeding')
             if not board:
                 if action != 'refill':
@@ -430,10 +455,20 @@ class Delivery:
                     (project, host, _payload({'occupied': []})),
                 )
             if action == 'refill':
-                result = self._refill(project, request)
+                result = self._refill(project, request, issue_only=t3)
+                if t3:
+                    scan = json.loads(self._board(project)['scan'])
+                    scan['t3_scope'] = {k: evidence[k] for k in ('environment', 'project_id')}
+                    self.db.execute('UPDATE delivery_boards SET scan=? WHERE project=?', (_payload(scan), project))
+            elif t3 and action in ('reserve', 'bind-parent', 'admit', 'return'):
+                result = issue_parent.record(self, action, project, request, evidence)
             elif action == 'observe':
+                if t3:
+                    issue_parent.guard_observation(self, project, request)
                 result = self._observe(project, request)
             elif action == 'transfer':
+                if t3:
+                    raise Conflict('T3 coordinator succession requires audited custody transfer')
                 result = self._transfer(project, request)
             elif action == 'capability':
                 result = self._clear_capability(project, request)
@@ -505,7 +540,7 @@ class Delivery:
         }
         self._save(project, lane)
 
-    def _refill(self, project, req):
+    def _refill(self, project, req, *, issue_only=False):
         _fields(
             req,
             [
@@ -739,6 +774,7 @@ class Delivery:
                 break
             if (
                 eligible[lane['number']]
+                and not lane.get('stage_assignment')
                 and lane['state'] in {'awaiting-review', 'rework'}
                 and not lane.get('unapproved_merge_seen')
                 and not (
@@ -797,7 +833,8 @@ class Delivery:
             fact = next(f for f in facts if f['reference']['number'] == number)
             fact['ownership'] = 'owned'
             if (
-                'refs/heads/' + candidate['branch'] in branches
+                issue_only and candidate['kind'] != 'issue'
+                or 'refs/heads/' + candidate['branch'] in branches
                 or candidate['branch_repository'] != project
                 or candidate['kind'] == 'pull-request'
                 and next(i for i in source['items'] if i['number'] == number)['state'] != 'OPEN'

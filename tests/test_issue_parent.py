@@ -1,0 +1,290 @@
+"""Exercise public command paths with a synthetic independently held host read model."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from monarchy.__main__ import main
+from monarchy.backlog import Backlog
+from monarchy.config import ConfigError
+from monarchy.delivery import Delivery
+from monarchy.orders import OrdersError, render
+from monarchy.preferences import Preferences, digest
+from monarchy.records import RoyaltyRecords
+from monarchy.variants import ROOT
+from test_approval import source
+import test_delivery as delivery
+
+PROJECT = delivery.PROJECT
+
+
+class IssueParentTests(unittest.TestCase):
+    inputs = delivery.DeliveryTests.inputs
+    review = delivery.DeliveryTests.review
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = self.root / 'state.db'
+        self.records = RoyaltyRecords(self.db)
+        self.addCleanup(self.records.close)
+        self.host = 'coordinator'
+        self.board = Delivery(self.records)
+        self.prefs = Preferences(self.records)
+        self.owner = source({'voice.zone': 'UTC'}, 'owner')
+        self.project = source({'project.repository': PROJECT, 'project.required_checks': ['unit']}, 'project')
+        self.events = {}
+        self.serial = 0
+        self.addCleanup(patch.stopall)
+        patch('monarchy.t3_readback.read_event', side_effect=self.events.__getitem__).start()
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            main(['--state', str(self.db), *args])
+        return json.loads(output.getvalue())
+
+    def pin(self, project=None, profile=None):
+        for d in self.prefs.founding(self.owner, project, profile=profile):
+            self.records.answer_decision(d['decision_id'], {'accept': True}, expected_revision=1,
+                                         owner_message='owner-answer')
+        return self.prefs.pin(self.owner, project, profile=profile, monarchy_revision='a' * 40,
+                              owner_message='approved')
+
+    def test_pins_orders_and_already_pinned_projects(self):
+        old = self.pin(self.project)
+        view = self.prefs.require_current(PROJECT)
+        plain = self.cli('orders', 'worker', '--project', PROJECT)
+        self.assertEqual(plain, render('worker', view['config']))
+        self.assertNotIn('runtime_profile', old['payload'])
+        self.pin(profile='t3')
+        self.assertIn('runtime-profile-repin-required', self.prefs.show(PROJECT)['drift'])
+        with self.assertRaises(SystemExit):
+            self.cli('orders', 'worker', '--project', PROJECT)
+        new = self.pin(self.project)
+        for role in ('queen', 'secretary', 'worker'):
+            orders = self.cli('orders', role, '--project', PROJECT)
+            self.assertEqual(new['payload']['orders'][role], orders['sha256'])
+            self.assertIn('t3.issue-parent.' + role, orders['rule_ids'])
+        with self.assertRaises(ConfigError):
+            self.prefs.founding(self.owner, self.project, profile='t3')
+        with self.assertRaises(OrdersError):
+            self.prefs.founding(self.owner, profile='unknown')
+        with tempfile.TemporaryDirectory() as altered:
+            for src in ROOT.iterdir():
+                Path(altered, src.name).write_bytes(src.read_bytes())
+            Path(altered, 'worker.md').write_text('changed')
+            with patch('monarchy.variants.ROOT', Path(altered)), self.assertRaises(SystemExit):
+                self.cli('orders', 'worker', '--project', PROJECT)
+
+    def call(self, action, req):
+        target = self.root / 'input.json'
+        target.write_text(json.dumps(req))
+        return self.cli('delivery', action, str(target))
+
+    def request(self, action, native=None, **fields):
+        self.serial += 1
+        req = dict(project=PROJECT, host=self.host, event='event-' + str(self.serial),
+                   wake=delivery.WAKE, revision=self.board.state(PROJECT)['revision'], **fields)
+        proof = dict(action=action, coordinator=self.host, event=req['event'], repository=PROJECT,
+                     environment='environment', project_id='project', request_digest=digest(req))
+        if native is not None:
+            proof['native'] = native
+        self.events[req['event']] = proof
+        return req
+
+    def activate(self):
+        self.pin(profile='t3')
+        self.pin(self.project)
+        self.view = self.prefs.require_current(PROJECT)
+        b = Backlog(self.records)
+        d = b.propose(PROJECT, owner_message='grant', builder_cap=1)
+        self.records.answer_decision(d['decision_id'], {'accept': True}, expected_revision=1,
+                                     owner_message='grant-answer')
+        b.apply(d['decision_id'])
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        self.reserve = self.request('reserve', number=1)
+        self.parent = self.call('reserve', self.reserve)['parent']
+        self.native = {**self.parent, 'thread': 'parent', 'parent': None, 'relationship': 'top-level',
+                       'endpoint': 'staging', 'endpoint_state': 'merged', 'launch_authorized': True, 'config_pin': self.view['pin_id'],
+                       'orders_sha256': self.view['orders']['worker']}
+
+    def lane(self):
+        return self.board.state(PROJECT)['lanes'][0]
+
+    def bind(self):
+        self.call('bind-parent', self.request('bind-parent', self.native, number=1))
+
+    def stage(self, stage, /, action='admit', observation=None, **overrides):
+        ids = dict(thread='child-' + stage, task='task-' + stage, run='run-' + stage, stage=stage)
+        if stage == 'review':
+            ids['thread'] = 'independent'
+        native = dict(self.native, **ids, candidate=self.lane()['candidate_id'], branch=self.lane()['branch'],
+                      parent='parent', relationship='subagent', authority_verified=True,
+                      isolated_writer=True, fresh_review=True, head=delivery.HEAD, base=delivery.BASE,
+                      status='running' if action == 'admit' else 'completed', merge_commit='c'*40)
+        fields = dict(ids, number=1)
+        if action == 'return':
+            fields['observation'] = observation or {'evidence': 'native-result'}
+            native['result_digest'] = digest(fields['observation'])
+        native.update(overrides)
+        req = self.request(action, native, **fields)
+        self.events[req['event']]['occupied'] = [ids['thread']]
+        if action == 'return':
+            self.events[req['event']]['parent_receipt'] = dict(actor='parent', task=ids['task'],
+                run=ids['run'], result_digest=native['result_digest'])
+            if fields['observation'].get('kind') == 'published':
+                self.events[req['event']]['parent_receipt']['watch'] = {
+                    'owner': 'parent', 'ref': fields['observation']['watch_ref']}
+        return req
+
+    def test_reservation_binding_and_untrusted_input(self):
+        self.activate()
+        self.assertEqual(self.call('reserve', self.reserve)['parent'], self.parent)
+        self.assertEqual(self.call('reserve', self.request('reserve', number=1))['parent'], self.parent)
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('plan'))
+        for change in ({'parent': 'coordinator'}, {'issue': 2}, {'project_id': 'other'},
+                       {'environment': 'other'}, {'repository': 'example/other'}, {'thread': self.host},
+                       {'request_id': 'another-launch'}, {'launch_authorized': False}):
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                self.call('bind-parent', self.request('bind-parent', {**self.native, **change}, number=1))
+        self.bind()
+        with self.assertRaises(SystemExit):
+            self.call('bind-parent', self.request('bind-parent', {**self.native, 'thread':'replacement'}, number=1))
+        req = self.request('admit', number=1)
+        req['proof'] = self.native
+        with self.assertRaises(SystemExit):
+            self.call('admit', req)
+        with self.assertRaises(SystemExit):
+            self.call('observe', self.request('observe', number=1,
+                observation={'kind': 'started', 'session': 'sibling', 'native_ref': 'claim'}))
+        req = self.request('reserve', number=1)
+        self.events[req['event']]['coordinator'] = 'caller'
+        with self.assertRaises(SystemExit):
+            self.call('reserve', req)
+
+    def test_direct_ancestry_at_admit_and_return_with_replay(self):
+        self.activate()
+        self.bind()
+        for action in ('admit', 'return'):
+            for change in ({'parent': 'sibling'}, {'parent': self.host}, {'parent': None},
+                           {'issue': 2}, {'project_id': 'other'}, {'environment': 'other'},
+                           {'task': 'other'}, {'run': 'other'}, {'stage': 'ship'}, {'candidate': 'other'},
+                           {'thread': self.host}, {'relationship': 'fork'}):
+                with self.subTest(action=action, change=change), self.assertRaises(SystemExit):
+                    self.call(action, self.stage('plan', action, **change))
+            req = self.stage('plan', action)
+            self.call(action, req)
+            self.assertTrue(self.call(action, req)['replayed'])
+            with self.assertRaises(SystemExit):
+                self.call(action, {**req, 'run': 'other'})
+            if action == 'admit':
+                with self.assertRaises(SystemExit):
+                    self.call('admit', self.stage('test'))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('plan'))
+
+    def test_every_stage_through_human_approval_and_endpoint(self):
+        self.activate()
+        self.bind()
+        for stage in ('reproduce', 'diagnose', 'plan', 'test'):
+            self.call('admit', self.stage(stage))
+            self.call('return', self.stage(stage, 'return'))
+        self.call('admit', self.stage('implement'))
+        published = dict(kind='published', pr=12, head=delivery.HEAD, base=delivery.BASE,
+                         stopped_ref='stopped', watch_ref='watch', head_repository=PROJECT,
+                         head_branch='work/item-1')
+        self.call('return', self.stage('implement', 'return', published))
+        self.assertEqual(self.lane()['issue_parent']['watch_owner'], 'parent')
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', fresh_review=False))
+        self.call('admit', self.stage('review'))
+        review = dict(kind='review-ready', packet=self.review(), stopped_ref='stopped')
+        self.call('return', self.stage('review', 'return', review))
+        self.assertEqual(self.lane()['issue_parent']['packet_owner'], 'parent')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('ship'))
+        self.records.answer_decision(self.lane()['decision_id'], {'accept': True}, expected_revision=1,
+                                     owner_message='merge-answer')
+        self.call('admit', self.stage('ship'))
+        merged = dict(kind='merged', approved_head=delivery.HEAD, approved_base=delivery.BASE, pr=12,
+                      merge_commit='c'*40, merge_ref='observed')
+        self.call('return', self.stage('ship', 'return', merged))
+        self.assertNotIn('verified_endpoint', self.lane()['issue_parent'])
+        self.call('admit', self.stage('verify'))
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', endpoint='other'))
+        self.call('return', self.stage('verify', 'return'))
+        self.assertEqual(self.lane()['issue_parent']['verified_endpoint'], 'native-result')
+
+    def test_capacity_stale_concurrent_reservation_and_legacy_routes(self):
+        self.activate()
+        competing = self.request('reserve', number=1)
+        competing['revision'] = self.reserve['revision']
+        self.events[competing['event']]['request_digest'] = digest(competing)
+        self.assertEqual(self.call('reserve', competing)['parent'], self.parent)
+        self.bind()
+        req = self.stage('plan')
+        self.events[req['event']]['occupied'].append('other-worker')
+        with self.assertRaises(SystemExit):
+            self.call('admit', req)
+        self.assertNotIn('stage_assignment', self.lane())
+        self.records.create_task('legacy', PROJECT, 'child', metadata={})
+        for args in [('prepare-dispatch', 'legacy'), ('ingest', 'legacy', 'report'),
+                     ('tick', 'legacy')]:
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.cli(*args)
+        self.records.prepare_operation('legacy-send', 'legacy', 'send_message', {})
+        with self.assertRaises(SystemExit):
+            self.cli('deliver', 'legacy-send')
+        self.assertEqual(self.records.get_operation('legacy-send')['state'], 'prepared')
+
+    def test_runtime_selection_from_normal_config_commands(self):
+        args = ['--owner-repo', str(self.root), '--owner-commit', 'a'*40, '--runtime-profile', 't3']
+        with patch('monarchy.__main__.sources', return_value=(self.owner, None)), patch(
+                'monarchy.__main__._git', side_effect=[b'', b'a'*40]):
+            boxes = self.cli('config', 'founding', *args)['decisions']
+            self.assertIn('config.pin-review', [box['payload']['kind'] for box in boxes])
+            for box in boxes:
+                self.records.answer_decision(box['decision_id'], {'accept': True},
+                                             expected_revision=1, owner_message='owner-answer')
+            receipt = self.cli('config', 'pin', *args, '--owner-message', 'approved-pin')
+        self.assertEqual(self.records.get_pin(receipt['pin_id'])['payload']['runtime_profile']['id'], 't3')
+
+
+class HostReadbackTests(unittest.TestCase):
+    def test_no_service_and_untrusted_socket_hold(self):
+        from monarchy import t3_readback
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                t3_readback, 'SOCKET_PATH', Path(root) / 'readback.sock'):
+            with self.assertRaises(ConfigError):
+                t3_readback.read_event('event')
+            t3_readback.SOCKET_PATH.write_text('{}')
+            with self.assertRaises(ConfigError):
+                t3_readback.read_event('event')
+
+    def test_read_only_request_and_response_bounds(self):
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from monarchy import t3_readback
+        endpoint = MagicMock()
+        endpoint.parent.lstat.return_value = SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+        endpoint.lstat.return_value = SimpleNamespace(st_uid=0, st_mode=stat.S_IFSOCK)
+        with patch.object(t3_readback, 'SOCKET_PATH', endpoint), patch.object(
+                t3_readback.socket, 'socket') as connect:
+            channel = connect.return_value.__enter__.return_value
+            channel.recv.side_effect = [b'{"event":"sample"}', b'']
+            self.assertEqual(t3_readback.read_event('sample'), {'event': 'sample'})
+            self.assertEqual(json.loads(channel.sendall.call_args.args[0]),
+                             {'version': 1, 'read_event': 'sample'})
+            for chunks in ([b'x' * 4096] * 8 + [b'x'], [b'{"a":1,"a":2}', b''], [b'null', b'']):
+                channel.recv.side_effect = chunks
+                with self.assertRaises(ConfigError):
+                    t3_readback.read_event('sample')

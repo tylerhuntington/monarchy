@@ -16,3 +16,4 @@ reconstructing a chat. Keep owner decisions separate from implementation choices
 | [0009: Decision reminder window](0009-decision-reminder-window.md) | Accepted; confirms existing defaults | 2026-11-23 |
 | [0010: The Queen’s Emissary](0010-emissary-role.md) | Accepted | 2026-12-04 |
 | [0011: Project delivery supervision](0011-project-delivery-supervision.md) | Implemented on the delivery board | 2026-12-04 |
+| [0012: T3 issue parents](0012-t3-issue-parent.md) | Opt-in journal contract; host qualification pending | 2026-12-05 |

@@ -207,7 +207,7 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in range(9):
+                if version not in range(10):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
@@ -444,7 +444,18 @@ class RoyaltyRecords:
                              operation['created_at'],operation['created_at'],operation['updated_at']))
                 from .delivery import install_tables
                 install_tables(self._connection, version)
-                self._connection.execute("PRAGMA user_version = 8")
+                if version >= 9 and not self._connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='t3_stages'"
+                ).fetchone():
+                    raise RecordError('royalty database is missing T3 stage history')
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS t3_stages (
+                    environment TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL, thread TEXT NOT NULL,
+                    project TEXT NOT NULL, number INTEGER NOT NULL, stage TEXT NOT NULL,
+                    admitted TEXT NOT NULL, returned TEXT, PRIMARY KEY(environment,task),
+                    UNIQUE(environment,run), UNIQUE(environment,thread),
+                    FOREIGN KEY(project,number) REFERENCES delivery_lanes(project,number)
+                )""")
+                self._connection.execute("PRAGMA user_version = 9")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()
@@ -1014,6 +1025,8 @@ class RoyaltyRecords:
                 if generation != self.get_task(operation["task_id"])["generation"]:
                     raise StaleGeneration("operation belongs to a stale assignment generation")
             if state == "in_flight":
+                from .issue_parent import require_portable_transport
+                require_portable_transport(self)
                 from .preferences import admission_check
                 admission_check(self, self.get_task(operation["task_id"]))
                 from .conversation import forward_admission_check

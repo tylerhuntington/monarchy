@@ -41,6 +41,8 @@ class Royalty:
 
     def tick(self, task_id, *, actor='secretary', limit=100):
         """Persist each disposition before consuming its exact claimed event."""
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         actor = 'secretary' if actor == 'emissary' else actor
         claim = self.records.claim_events(actor, task_id, limit=limit)
         if claim is None:
@@ -78,6 +80,8 @@ class Royalty:
 
     def ingest(self, task_id, native_event_id):
         """Receive a report using native identity, never shared checkout files."""
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         if self.transport is None:
             raise RecordError('a native transport is required')
         task = self.records.get_task(task_id)
@@ -192,6 +196,8 @@ class Royalty:
 
     def _prepare_dispatch(self, task_id, *, new_session=False, backlog_snapshot=None, idle_source=None):
         task = self.records.get_task(task_id)
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         meta = task['metadata']
         binding = meta['binding']
         from .preferences import admission_check
@@ -274,6 +280,8 @@ class Royalty:
                                                operation['kind'], operation['request'], current_head=current_head)
 
     def deliver(self, operation_id, *, current_head=None, backlog_snapshot=None):
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         if self.transport is None:
             raise RecordError('a native transport is required')
         operation = self.records.get_operation(operation_id)
@@ -308,6 +316,8 @@ class Royalty:
         The caller supplies actual repository readback and review evidence; this
         function does not invent a review or treat a worker's claim as proof.
         """
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         _revision(source_revision)
         _revision(observed_revision)
         task = self.records.get_task(task_id)

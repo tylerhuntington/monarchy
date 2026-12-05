@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from .config import ConfigError, KEYS, canonical_key, defaults_digest, load, resolve, widening
+from .variants import contract
 from .orders import render
 from .conductor import MAX_TEXT_BYTES
 from .records import Conflict, RecordError, owner_answered, system_task_ids
@@ -94,8 +95,8 @@ def _source(source, layer):
     return values
 
 
-def bounded_orders(config):
-    result = {role: render(role, config) for role in ('queen', 'secretary', 'worker')}
+def bounded_orders(config, selection=None):
+    result = {role: render(role, config, selection) for role in ('queen', 'secretary', 'worker')}
     if any(len(row['text'].encode('utf-8')) > MAX_TEXT_BYTES - 3 for row in result.values()):
         raise ConfigError('standing orders exceed the delivery budget')
     return result
@@ -114,6 +115,26 @@ class Preferences:
     def __init__(self, records):
         self.records = records
 
+    def installation_profile(self):
+        row = self.records._connection.execute(
+            "SELECT pin_id FROM pins WHERE project='' ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        pin = self.records.get_pin(row[0])
+        if digest(pin['payload']) != pin['pin_id']:
+            raise Conflict('installation pin content changed')
+        selection = pin['payload'].get('runtime_profile')
+        if 'runtime_profile' in pin['payload'] and (
+                not isinstance(selection, dict) or selection != contract(selection.get('id'))):
+            raise Conflict('installation runtime contract changed')
+        return selection
+
+    def _selection(self, project, profile):
+        if project is not None and profile is not None:
+            raise ConfigError('select a runtime profile on the installation pin')
+        return contract(profile) if profile is not None else self.installation_profile()
+
     def _candidate(self, owner, project):
         owner_data = _source(owner, 'owner')
         project_data = _source(project, 'project') if project is not None else {}
@@ -121,14 +142,14 @@ class Preferences:
         bounded_orders(config)
         return config
 
-    def _effective_candidate(self, owner, project):
+    def _effective_candidate(self, owner, project, selection=None):
         config = self._candidate(owner, project)
         repository = config['project.repository']['value'] or ''
         effective = resolve(owner=_source(owner, 'owner'),
                             project=_source(project, 'project') if project else {},
                             overrides=self.records.config_overrides(repository))
         self._models(effective)
-        bounded_orders(effective)
+        bounded_orders(effective, selection)
         return effective
 
     def _models(self, config):
@@ -146,7 +167,7 @@ class Preferences:
     def _decision(self, category, value):
         return 'config.' + category + '.' + digest(value)
 
-    def _pin_review(self, owner, project, config):
+    def _pin_review(self, owner, project, config, selection):
         repository = config['project.repository']['value'] or ''
         try:
             prior = self.records.latest_pin(repository)
@@ -154,10 +175,13 @@ class Preferences:
             prior = None
         current = self.records.latest_pin() if self.records.has_pins() else None
         signatures = {'owner': owner, 'project': project, 'defaults_digest': defaults_digest(),
-                      'orders': {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}}
+                      'orders': {r: render(r, config, selection)['sha256'] for r in ('queen', 'secretary', 'worker')}}
+        if selection is not None:
+            signatures['runtime_profile'] = selection
         owner_change = current is not None and current['payload']['owner'] != owner
         if not owner_change:
-            if prior is None or all(prior['payload'][k] == v for k, v in signatures.items()):
+            if (prior is None and selection is None or prior is not None
+                    and all(prior['payload'].get(k) == v for k, v in signatures.items())):
                 return None
         before_project = prior['payload']['project'] if prior else None
         changes = widening(_source(before_project, 'project') if before_project else {},
@@ -168,9 +192,10 @@ class Preferences:
                 'prior_owner_pin': current['pin_id'] if owner_change else None,
                 'candidate_digest': digest(signatures), 'project_widening': changes}
 
-    def founding(self, owner, project=None):
+    def founding(self, owner, project=None, *, profile=None):
+        selection = self._selection(project, profile)
         config = self._candidate(owner, project)
-        self._effective_candidate(owner, project)
+        self._effective_candidate(owner, project, selection)
         with self.records._transaction():
             task_id = self.records._system_task('config', 'configuration-confirmation')
         boxes = []
@@ -183,7 +208,7 @@ class Preferences:
             if owner_answered(decision) and accepted(decision['answer']):
                 continue
             boxes.append(decision)
-        review = self._pin_review(owner, project, config)
+        review = self._pin_review(owner, project, config, selection)
         if review is not None:
             row = self.records.open_decision(self._decision('pin', review), task_id, {
                 'kind': 'config.pin-review', 'proposed': review, 'generation': 1,
@@ -199,7 +224,8 @@ class Preferences:
                     or not owner_answered(row) or not accepted(row['answer'])):
                 raise Conflict('founding confirmation is required')
 
-    def pin(self, owner, project=None, *, owner_message, monarchy_revision):
+    def pin(self, owner, project=None, *, owner_message, monarchy_revision, profile=None):
+        selection = self._selection(project, profile)
         if (not isinstance(owner_message, str) or not owner_message.strip() or len(owner_message) > 128
                 or not isinstance(monarchy_revision, str) or not REVISION.fullmatch(monarchy_revision)):
             raise ConfigError('pin requires owner approval and full toolkit revision')
@@ -207,12 +233,16 @@ class Preferences:
         repository = config['project.repository']['value'] or ''
         payload = {'owner': owner, 'project': project, 'monarchy_revision': monarchy_revision,
                    'defaults_digest': defaults_digest(), 'effective_digest': digest(config),
-                   'orders': {role: render(role, config)['sha256'] for role in ('queen', 'secretary', 'worker')},
+                   'orders': {role: render(role, config, selection)['sha256'] for role in ('queen', 'secretary', 'worker')},
                    'owner_message': owner_message}
+        if selection is not None:
+            payload['runtime_profile'] = selection
         def approve():
-            self._effective_candidate(owner, project)
+            if self._selection(project, profile) != selection:
+                raise Conflict('installation profile changed during pinning')
+            self._effective_candidate(owner, project, selection)
             self._approved(config)
-            review = self._pin_review(owner, project, config)
+            review = self._pin_review(owner, project, config, selection)
             if review is not None:
                 row = self.records.get_decision(self._decision('pin', review))
                 if (not owner_answered(row) or not accepted(row['answer'])
@@ -223,11 +253,19 @@ class Preferences:
     def show(self, project=''):
         pin = self.records.latest_pin(project)
         payload = pin['payload']
+        if digest(payload) != pin['pin_id']:
+            raise Conflict('configuration pin content changed')
+        selection = payload.get('runtime_profile')
+        installation = self.installation_profile()
         config = self._candidate(payload['owner'], payload['project'])
         drift = []
+        if project and installation and self.show('')['held']:
+            drift.append('installation-pin')
+        if selection != installation:
+            drift.append('runtime-profile-repin-required')
         if payload['defaults_digest'] != defaults_digest(): drift.append('defaults')
         if payload['effective_digest'] != digest(config): drift.append('effective-config')
-        if payload['orders'] != {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}:
+        if payload['orders'] != {r: render(r, config, selection)['sha256'] for r in ('queen', 'secretary', 'worker')}:
             drift.append('standing-orders')
         if self.records.latest_pin()['payload']['owner']['sha256'] != payload['owner']['sha256']:
             drift.append('owner-profile')
@@ -237,8 +275,8 @@ class Preferences:
                          project=_source(payload['project'], 'project') if payload['project'] else {},
                          overrides=overrides)
         self._models(config)
-        bounded_orders(config)
-        return {'pin_id': pin['pin_id'], 'config': config, 'drift': drift, 'held': bool(drift),
+        bounded_orders(config, selection)
+        return {**({'runtime_profile': selection} if selection is not None else {}), 'pin_id': pin['pin_id'], 'config': config, 'drift': drift, 'held': bool(drift),
                 'effective_digest': digest(config), 'sources': {'owner': payload['owner'], 'project': payload['project']},
                 'monarchy_revision': payload['monarchy_revision'], 'orders': payload['orders']}
 
@@ -274,7 +312,7 @@ class Preferences:
             else:
                 config = resolve(overrides=overrides)
             self._models(config)
-            bounded_orders(config)
+            bounded_orders(config, self.installation_profile())
 
     def bind(self, data):
         """Bind new task context to approved profiles and hash-pinned orders."""
@@ -292,7 +330,7 @@ class Preferences:
         if binding['repo'] != result['repository'] or binding['session_id'] != result['owner']:
             raise Conflict('task binding differs from assignment')
         binding['profile'] = profile
-        orders = render(role, view['config'])
+        orders = render(role, view['config'], view.get('runtime_profile'))
         brief = meta.get('brief')
         if not isinstance(brief, str) or not brief.strip():
             raise ConfigError('task brief must be nonempty text')
@@ -323,6 +361,6 @@ def admission_check(records, task):
         raise Conflict('task profile is unconfirmed')
     if meta['binding']['profile'] != view['config']['profiles.' + role]['value']:
         raise Conflict('task profile changed after confirmation')
-    if (meta.get('orders_sha256') != render(role, view['config'])['sha256']
+    if (meta.get('orders_sha256') != render(role, view['config'], view.get('runtime_profile'))['sha256']
             or hashlib.sha256(meta.get('standing_orders', '').encode()).hexdigest() != meta.get('orders_sha256')):
         raise Conflict('task standing orders changed; rebind the brief')

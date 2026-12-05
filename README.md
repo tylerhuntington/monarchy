@@ -91,3 +91,5 @@ verification. Cloning this repository doesn't migrate the existing PISCES setup.
 [Pass the crown](docs/succession.md) · [Read the limits](docs/limits.md)
 
 See the [delivery supervision guide](docs/delivery.md) to recover a project board and carry work through independent review to a human merge decision.
+
+The [T3 issue-parent profile](docs/t3.md) records direct child stages under one fixed issue parent when trusted host readback is available.

@@ -1,0 +1,9 @@
+{
+  "id": "t3",
+  "version": 1,
+  "rules": {
+    "queen": "c446916c1cfcb03f01d3dc0bff27ea59d58e2095aee25907c0bbac95549ecdcc",
+    "secretary": "8b4fd0a44ba08663cd3dce7f63feb82cb7f935652e39870bc699e89f2f6883cf",
+    "worker": "13146111e77ad746c0b9e1784818e7af117575f5ad0bb7337e7878c7a773dc1d"
+  }
+}

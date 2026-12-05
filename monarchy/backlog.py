@@ -83,6 +83,8 @@ def dispatch_fields(task):
 def reserve_dispatch(records,operation,*,backlog_snapshot=None,idle_source=None):
     """Called only inside the transaction inserting the prepared operation."""
     task=records.get_task(operation['task_id'])
+    from .issue_parent import require_portable_transport
+    require_portable_transport(records)
     fields=dispatch_fields(task)
     from .preferences import admission_check
     admission_check(records,task)

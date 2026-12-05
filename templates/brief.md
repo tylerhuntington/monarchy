@@ -7,6 +7,7 @@ Scope and exclusions:
 Acceptance criteria:
 Completion endpoint (for example, reviewed PR ready):
 Current stage and assigned workspace/session:
+T3 profile, when selected — canonical issue, reservation, fixed parent, native project/environment and delegated task/run:
 00 Agent name (00- plus a short job description):
 Agent profile and spending constraints:
 Approved configuration pin and effective SHA-256:

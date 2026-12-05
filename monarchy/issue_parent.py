@@ -1,0 +1,276 @@
+"""Record authenticated T3 coordinator events inside the delivery board transaction."""
+from .delivery import _fields, _number, _text
+from .orders import render
+from .preferences import Preferences, accepted, digest
+from .records import Conflict, owner_answered
+from . import t3_readback
+
+# The existing delivery lane owns capacity, source, PR, grant and decision.
+# Native stage receipts supply immutable ancestry alongside that evolving state.
+STATES = {
+    'reproduce': {'selected'}, 'diagnose': {'selected'}, 'plan': {'selected'},
+    'implement': {'selected'}, 'test': {'selected', 'awaiting-review'}, 'review': {'review-reserved'},
+    'ship': {'publication', 'human-review'}, 'verify': {'human-review', 'merged'},
+}
+RETURNS = {
+    'implement': {'local-candidate', 'published'},
+    'review': {'prepublication-reviewed', 'review-ready', 'findings'},
+    'ship': {'published', 'merged'},
+}
+
+
+def selected(records):
+    return Preferences(records).installation_profile() is not None
+
+
+def require_portable_transport(records):
+    if selected(records):
+        raise Conflict('the selected runtime requires direct stage admission and return on the delivery board')
+
+
+def readback(records, action, request):
+    project = request['project'].lower()
+    Preferences(records).require_current(project)
+    evidence = t3_readback.read_event(request['event'])
+    expected = {'action': action, 'repository': project, 'event': request['event'],
+                'coordinator': request['host'], 'request_digest': digest(request)}
+    if any(evidence.get(k) != v for k, v in expected.items()):
+        raise Conflict('host did not verify this coordinator action')
+    for key in ('environment', 'project_id'):
+        _text(evidence.get(key), key)
+    return evidence
+
+
+def reservation(project, number, evidence):
+    return {'request_id': 'monarchy.issue.' + digest([project, number]),
+            'reserved_event': evidence['event'], 'repository': project, 'issue': number,
+            'environment': evidence['environment'],
+            'project_id': evidence['project_id'], 'thread': None}
+
+
+def check_scope(binding, evidence):
+    if any(evidence.get(k) != binding[k] for k in ('repository', 'environment', 'project_id')):
+        raise Conflict('native project or environment differs from the reservation')
+
+
+def _native(binding, evidence, coordinator):
+    native = evidence.get('native')
+    if type(native) is not dict:
+        raise Conflict('missing native thread readback')
+    check_scope(binding, native)
+    if (type(native.get('issue')) is not int or native['issue'] != binding['issue']
+            or native.get('request_id') != binding['request_id']
+            or native.get('reserved_event') != binding['reserved_event']
+            or _text(native.get('thread'), 'native thread') == coordinator):
+        raise Conflict('native identity differs from the reserved issue')
+    return native
+
+
+def bind(board, project, req, lane, binding, evidence):
+    native = _native(binding, evidence, req['host'])
+    if ('parent' not in native or native['parent'] is not None
+            or native.get('relationship') != 'top-level' or native.get('launch_authorized') is not True
+            or binding['thread'] not in (None, native['thread'])):
+        raise Conflict('parent requires an authorized matching top-level launch')
+    if board.db.execute(
+        "SELECT 1 FROM delivery_lanes WHERE json_extract(data,'$.issue_parent.thread')=? "
+        "AND json_extract(data,'$.issue_parent.environment')=? AND (project<>? OR number<>?) LIMIT 1",
+        (native['thread'], binding['environment'], project, lane['number']),
+    ).fetchone():
+        raise Conflict('native parent already belongs to another issue')
+    endpoint = _text(native.get('endpoint'), 'requested endpoint')
+    endpoint_state = native.get('endpoint_state')
+    if (endpoint_state not in STATES['verify'] or binding.get('endpoint_state', endpoint_state) != endpoint_state
+            or binding.get('endpoint', endpoint) != endpoint):
+        raise Conflict('requested endpoint changed')
+    _orders(board, project, native)
+    binding.update(thread=native['thread'], endpoint=endpoint, endpoint_state=endpoint_state)
+    return {'parent': binding}
+
+
+def _orders(board, project, native):
+    view = Preferences(board.records).require_current(project)
+    orders = render('worker', view['config'], view['runtime_profile'])
+    if native.get('config_pin') != view['pin_id'] or native.get('orders_sha256') != orders['sha256']:
+        raise Conflict('native assignment did not load the current pinned worker brief')
+
+
+def _assignment(lane, req, evidence, binding):
+    native = _native(binding, evidence, req['host'])
+    stage = req['stage']
+    if stage not in STATES or not binding['thread']:
+        raise Conflict('stage needs a bound issue parent')
+    keys = ('thread', 'task', 'run', 'stage')
+    assignment = {k: _text(req[k], k) for k in keys}
+    if (any(native.get(k) != v for k, v in assignment.items())
+            or native.get('parent') != binding['thread'] or native['thread'] == binding['thread']
+            or native.get('relationship') != 'subagent' or native.get('candidate') != lane['candidate_id']
+            or native.get('branch') != lane['branch']):
+        raise Conflict('stage requires the exact direct delegated task and run')
+    return native, assignment
+
+
+def _verify_candidate(lane, native):
+    pair = lane.get('local_candidate') or lane
+    if not pair.get('head') or not pair.get('base') or any(
+            native.get(k) != pair[k] for k in ('head', 'base')):
+        raise Conflict('native stage differs from the current head and base')
+
+
+def _admit(board, project, req, lane, evidence, binding):
+    native, assignment = _assignment(lane, req, evidence, binding)
+    _orders(board, project, native)
+    session, stage = assignment['thread'], assignment['stage']
+    grant = board._grant(project)
+    if (lane.get('stage_assignment') or lane['state'] not in STATES[stage]
+            or lane['grant'] != grant['grant_id'] or lane.get('grant_hold') or lane.get('identity_conflict')
+            or lane.get('eligibility_holds') or lane.get('unapproved_merge_seen')
+            or lane['capability'] in board._prerequisites(project)
+            or lane.get('dispatch_operation') or lane.get('session')
+            or native.get('status') != 'running' or native.get('authority_verified') is not True):
+        raise Conflict('stage requires an available eligible lane and verified native authority')
+    if board.db.execute(
+        "SELECT 1 FROM dispatch_reservations WHERE state='held' AND "
+        "(session_id=? OR (writer_repository=? AND branch_ref=?)) LIMIT 1",
+        (session, project, lane['branch'])
+    ).fetchone():
+        raise Conflict('stage overlaps existing dispatch custody')
+    if stage in {'review', 'ship', 'verify'}:
+        _verify_candidate(lane, native)
+        assignment.update(head=native['head'], base=native['base'])
+    if stage == 'review' and (native.get('fresh_review') is not True or session in lane['builders']):
+        raise Conflict('review needs a fresh independent child')
+    if stage in {'implement', 'ship'} and native.get('isolated_writer') is not True:
+        raise Conflict('writing stages require verified isolated writer custody')
+    if stage == 'ship' and lane['state'] == 'human-review':
+        decision = board.records.get_decision(lane['decision_id'])
+        expected = {'head': lane['head'], 'base': lane['base'], 'pr': lane['pr'],
+                    'project': project, 'packet_digest': digest(lane['packet']), 'kind': 'delivery.human-merge'}
+        if (not owner_answered(decision) or not accepted(decision['answer'])
+                or any(decision['payload'].get(k) != v for k, v in expected.items())):
+            raise Conflict('shipping the merge needs exact-candidate owner approval')
+    if stage == 'verify':
+        current = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
+        if (binding['endpoint_state'] != lane['state'] or binding.get('verified_candidate') == current
+                or native.get('merge_commit') != lane.get('merge_commit')):
+            raise Conflict('verification requires the outstanding endpoint and candidate')
+    # Unique identities remain consumed after return. A repeated event reuses
+    # its receipt at the board boundary before reaching this insert.
+    if board.db.execute(
+        'SELECT 1 FROM t3_stages WHERE environment=? AND (task=? OR run=? OR thread=?) LIMIT 1',
+        (binding['environment'], assignment['task'], assignment['run'], session),
+    ).fetchone():
+        raise Conflict('stage requires a fresh delegated child, task and run')
+    board.db.execute('INSERT INTO t3_stages VALUES(?,?,?,?,?,?,?,?,NULL)',
+                     (binding['environment'], assignment['task'], assignment['run'], session,
+                      project, lane['number'], stage, req['event']))
+    if stage in {'implement', 'review'}:
+        board._start(project, lane, req, {'session': session, 'native_ref': req['event']})
+    elif stage not in {'verify', 'ship'}:
+        lane['builders'].append(session)
+    lane['stage_assignment'] = assignment
+    occupied = evidence.get('occupied')
+    if (not isinstance(occupied, list) or len(occupied) > 100
+            or len({_text(v, 'occupied worker') for v in occupied}) != len(occupied)
+            or session not in occupied):
+        raise Conflict('admission requires a complete native census including the child')
+    lanes = [lane if other['number'] == lane['number'] else other for other in board._lanes(project)]
+    if board._capacity(project, lanes, occupied) > grant['payload']['builder_cap']:
+        raise Conflict('stage exceeds the project budget')
+    return {'assignment': assignment}
+
+
+def _return(board, project, req, lane, evidence, binding):
+    native, assignment = _assignment(lane, req, evidence, binding)
+    if assignment['stage'] in {'review', 'ship', 'verify'}:
+        _verify_candidate(lane, native)
+        assignment.update(head=native['head'], base=native['base'])
+    if lane.get('stage_assignment') != assignment or native.get('status') != 'completed':
+        raise Conflict('return requires the admitted child and its completed native run')
+    stage = assignment['stage']
+    observation = req['observation']
+    if not isinstance(observation, dict):
+        raise Conflict('stage needs a typed result')
+    if native.get('result_digest') != digest(observation):
+        raise Conflict('return evidence differs from the native result')
+    receipt = {'actor': binding['thread'], 'task': assignment['task'], 'run': assignment['run'],
+               'result_digest': digest(observation)}
+    if observation.get('kind') == 'published':
+        receipt['watch'] = {'owner': binding['thread'], 'ref': observation.get('watch_ref')}
+    if evidence.get('parent_receipt') != receipt:
+        raise Conflict('the bound parent must receive and supervise this result')
+    if stage in RETURNS:
+        if observation.get('kind') not in RETURNS[stage]:
+            raise Conflict('return kind differs from the admitted stage')
+        # Reuse the existing packet, published candidate, settlement and owner
+        # decision checks. This call shares the surrounding board transaction.
+        trans = {k: req[k] for k in ('project', 'number', 'host', 'revision', 'event', 'wake')}
+        trans['observation'] = dict(observation)
+        if lane.get('assignment'):
+            trans['observation']['assignment'] = lane['assignment']
+        if lane.get('cycle'):
+            trans['observation']['cycle'] = lane['cycle']
+        board._observe(project, trans)
+        fresh = next(row for row in board._lanes(project) if row['number'] == lane['number'])
+        lane.clear()
+        lane.update(fresh)
+    else:
+        _fields(observation, ['evidence'])
+        _text(observation['evidence'], 'stage result')
+        if stage == 'verify':
+            if (native.get('endpoint') != binding['endpoint'] or lane['state'] != binding['endpoint_state']
+                    or native.get('merge_commit') != lane.get('merge_commit')):
+                raise Conflict('endpoint readback differs from the requested merged candidate')
+            binding['verified_candidate'] = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
+            binding['verified_endpoint'] = observation['evidence']
+    if observation.get('kind') == 'published':
+        binding = lane['issue_parent']
+        binding['watch_owner'] = binding['thread']
+    if observation.get('kind') == 'review-ready':
+        lane['issue_parent']['packet_owner'] = binding['thread']
+    lane.pop('stage_assignment')
+    board.db.execute('UPDATE t3_stages SET returned=? WHERE environment=? AND task=?',
+                     (req['event'], binding['environment'], assignment['task']))
+    return {'returned': assignment, 'state': lane['state']}
+
+
+def record(board, action, project, req, evidence):
+    common = ['project', 'host', 'event', 'revision', 'wake', 'number']
+    stage_fields = ['thread', 'task', 'run', 'stage']
+    _fields(req, common + (stage_fields if action in {'admit', 'return'} else [])
+            + (['observation'] if action == 'return' else []))
+    number = _number(req['number'])
+    lane = next((r for r in board._lanes(project) if r['number'] == number), None)
+    if not lane or lane['kind'] != 'issue':
+        raise Conflict('classify and select a canonical issue before reserving a parent')
+    binding = lane.get('issue_parent')
+    if not binding:
+        if action != 'reserve' or lane['state'] != 'selected' or lane.get('dispatch_operation') or lane['session']:
+            raise Conflict('reserve a settled selected issue before launch')
+        grant = board._grant(project)
+        if grant['grant_id'] != lane['grant'] or lane.get('eligibility_holds'):
+            raise Conflict('parent requires an eligible issue and current grant')
+        binding = lane['issue_parent'] = reservation(project, number, evidence)
+    check_scope(binding, evidence)
+    if action == 'reserve':
+        result = {'parent': binding}
+    elif action == 'bind-parent':
+        result = bind(board, project, req, lane, binding, evidence)
+    elif action == 'admit':
+        result = _admit(board, project, req, lane, evidence, binding)
+    else:
+        result = _return(board, project, req, lane, evidence, binding)
+    board._save(project, lane)
+    return result
+
+
+def guard_observation(board, project, request):
+    # External facts and owner decisions still evolve the original delivery
+    # lane. Child effects always enter through the authenticated return path.
+    allowed = {'changed-head', 'changed-base', 'checks-changed', 'blocked', 'parked', 'unblocked',
+               'closed-without-merge', 'reopen-issue', 'external-merge', 'clarify-answer',
+               'owner-return', 'provisioning-blocked', 'settled-old-grant'}
+    lane = next((r for r in board._lanes(project) if r['number'] == request['number']), None)
+    if (not lane or lane.get('stage_assignment') or request['observation'].get('kind') not in allowed
+            or request['observation'].get('siblings')):
+        raise Conflict('stage events require authenticated admission and return')

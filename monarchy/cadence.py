@@ -231,7 +231,7 @@ class Cadence:
             for layers in (['defaults'],['overrides']):
                 candidate = copy.deepcopy(config)
                 candidate['royalty.away'] = {'value':away,'layers':layers,'why':{}}
-                variants.append(render(role,candidate)['sha256'])
+                variants.append(render(role,candidate,view.get('runtime_profile'))['sha256'])
         return meta.get('orders_sha256') in variants
 
     def _check(self, row, now):
