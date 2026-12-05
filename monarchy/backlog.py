@@ -94,6 +94,8 @@ def reserve_dispatch(records,operation,*,backlog_snapshot=None,idle_source=None)
             or operation['request']['generation']!=task['generation']
             or any(operation['request'].get(k)!=v for k,v in fields.items())):
         raise Conflict('dispatch differs from its current assignment and custody')
+    from .delivery import supervise_dispatch
+    supervise_dispatch(records, operation, task, prepare=True)
     if fields['execution_mode']=='read-only':
         return
     config,frozen,_=policy(records,task['repository'],current=True)
@@ -143,6 +145,9 @@ def worker_admission_check(records,operation,*,backlog_snapshot=None,now=None):
     if (type(binding) is not dict or binding.get('session_id')!=task['owner']
             or binding.get('repo')!=task['repository'] or request.get('binding')!=binding):
         raise Conflict('worker message must preserve the exact current native binding and profile')
+    if request.get('route')=='worker-dispatch':
+        from .delivery import supervise_dispatch
+        supervise_dispatch(records, operation, task, prepare=False)
     if fields['execution_mode']=='read-only':
         records._connection.execute("UPDATE dispatch_reservations SET last_admitted_at=? WHERE session_id=? AND state='held'",
                                     (now or _now(),task['owner']))

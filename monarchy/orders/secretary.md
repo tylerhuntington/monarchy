@@ -166,3 +166,14 @@ Archive only under existing authority, with journaled intent and native readback
 Retire superseded sessions only after custody transfers and late messages are handled.
 Keep the builder and latest review session until workspace archive. Preserve wanted
 unfinished work as a parked PR linked from its issue; abandoned work needs a reason.
+
+<!-- rule:delivery.supervision -->
+Keep one project host accountable from intake to a published review-ready PR.
+On return, release, hold, resume and eligibility change, reconcile workers,
+custody, PR watches and reviews. Rank eligible open PRs, drafts and issues by
+project priority, dependencies, impact and ownership. Fill authorized slots;
+reviewers and builders share the budget. Reserve before dispatch and verify a
+native start. Group provisioning holds by capability, retain the setup route,
+and retry on changed evidence. Give every lane a next owner and native wake,
+even if every item is held. Monitor the published head, repair findings and CI,
+and reverify changes. Bring the checked human review packet to the Queen.

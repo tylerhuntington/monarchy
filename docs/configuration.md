@@ -131,7 +131,7 @@ already uncertain operation remains available while new actions are held.
 Existing databases migrate transactionally through v2 (`pins` and `overrides`)
 to v3 (`prompt_observations`), v4 (nullable prompt cancellation reasons), v5
 (answer provenance and append-only delegation history), v6 (cadence checks and
-evidence), and v7 (backlog history and writer reservations).
+evidence), v7 (backlog history and writer reservations), and v8 (delivery board, native event receipts and provisioning prerequisites).
 Existing ambiguous prompt observations remain unknown with no cancellation reason.
 Existing owner answers retain their provenance; migration activates no category grant.
 Legacy explicitly bound Monarchy installations remain recoverable before configuration adoption.

@@ -72,3 +72,16 @@ through handoffs. Internal approval needs an applicable recorded grant; the
 builders cannot approve their own work. Grants do not transfer between projects.
 Bounded commands do not yet implement a persistent scheduler or approval-bound
 merge queue.
+
+## Refill implementation and review capacity
+
+Recover the [delivery board](../docs/delivery.md) and live worker/PR bindings on
+startup. Reconcile each return, hold, handoff, freed slot, relevant PR event and
+changed dependency with the single project host. Inspect open PRs, drafts and
+open issues. Rank eligible work by project priority, impact, dependencies and
+ownership. Assign available slots to builders or independent reviewers. Keep
+each lane owned through authorized publication, hosted CI, repairs and review.
+Persist the next owner and exact return, watch or reconciliation wake even when
+all items are blocked. Group shared provisioning failures and retain the reusable
+setup path until evidence changes. Preserve privacy, spending and authority
+limits. Present the checked packet for the owner's final merge decision.

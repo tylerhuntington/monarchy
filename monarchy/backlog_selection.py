@@ -43,7 +43,7 @@ QUERY = '''query MonarchyBacklog($owner:String!,$name:String!,$number:Int!){
 repository(owner:$owner,name:$name){nameWithOwner defaultBranchRef{name target{oid}}
 issueOrPullRequest(number:$number){__typename
 ... on Issue{id number state stateReason updatedAt title body ''' + _CONNECTIONS + _DEPENDENCIES + _LINKED_PRS + '''}
-... on PullRequest{id number state updatedAt title body merged headRefName headRefOid
+... on PullRequest{id number state updatedAt title body isDraft baseRefOid merged headRefName headRefOid
 headRepository{nameWithOwner} ''' + _CONNECTIONS + '''
 closingIssuesReferences(first:100){nodes{id number state stateReason updatedAt title body
 repository{nameWithOwner} ''' + _DEPENDENCIES + '''} pageInfo{hasNextPage}}}}}}'''
@@ -193,6 +193,12 @@ def _item(repository, reference, data):
         item.update(merged=value['merged'], source_revision=_sha(value['headRefOid']),
                     branch_repository=_repo(value['headRepository']['nameWithOwner']),
                     branch=_branch(value['headRefName']))
+        if 'isDraft' in value:
+            if type(value['isDraft']) is not bool:
+                raise RecordError('backlog draft state is invalid')
+            item['draft'] = value['isDraft']
+        if 'baseRefOid' in value:
+            item['base_revision'] = _sha(value['baseRefOid'])
         issues, complete = _nodes(value['closingIssuesReferences'])
         item['complete'] &= complete
         dependencies_by_id={}
@@ -277,8 +283,14 @@ class GitHubBacklog:
 
 
 def _stored_item(item):
-    if type(item) is not dict or set(item)!=ITEM_FIELDS:
+    if type(item) is not dict or not ITEM_FIELDS <= item.keys() <= ITEM_FIELDS | {'draft','base_revision'}:
         raise RecordError('backlog item schema is invalid')
+    if 'draft' in item and (item['kind']!='pull-request' or type(item['draft']) is not bool):
+        raise RecordError('backlog draft state is invalid')
+    if 'base_revision' in item:
+        if item['kind']!='pull-request':
+            raise RecordError('only a PR can carry a base revision')
+        _sha(item['base_revision'])
     _references([{key:item[key] for key in ('kind','number')}])
     for key in ('repository','branch_repository'):
         if _repo(item[key])!=item[key]:
