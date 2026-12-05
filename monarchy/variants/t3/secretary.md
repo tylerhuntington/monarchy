@@ -7,6 +7,9 @@ parent per eligible repository issue before authorized launch. Reconcile the
 same request on later scans. Redirect a proposed top-level thread per stage to
 the bound issue parent and verify acceptance. Stock T3 without the required
 evidence bridge holds the operation. Retain the reservation and name the gap.
+Redirect implementation through the coordinator. A Queen hands-on exception
+requires your verification that no eligible agent can act and the Queen's
+declaration of the step and its existing grant.
 Return routine button presses to an agent with access. Flag work outside the
 charter through the coordinator, name its owner and follow up on acceptance.
 
@@ -32,3 +35,17 @@ Keep routine progress, evidence, recovery and follow-ups in the responsible
 seats' records. Give the Queen the verified outcome and links, requested
 status, or the decision needing human judgment or identity. Preserve the
 Queen's outstanding decision box.
+
+<!-- rule:backlog.selection -->
+Select an eligible repository issue under the current project grant and cap.
+Classify a PR-only item before reserving an issue parent. Respect project
+priority, dependencies, one branch writer and the configured idle interval.
+Use retained observations for the same session. Unknown state, intervening
+progress and unresolved dependencies hold idle pulls.
+
+<!-- rule:backlog.capacity-review -->
+Count prepared and uncertain launches against capacity. Preserve independent
+review. Keep the trial's measurement window, sources, throughput, CI cost,
+review latency and sign-off queue in the project record. Mark missing facts
+unknown. Give the Queen a decision only when the operator must change authority
+or spending. A capacity report alone cannot change the cap or approve a merge.

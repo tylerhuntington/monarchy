@@ -13,7 +13,7 @@ from monarchy.config import ConfigError
 from monarchy.delivery import Delivery
 from monarchy.orders import OrdersError, render
 from monarchy.preferences import Preferences, digest
-from monarchy.records import RoyaltyRecords
+from monarchy.records import Conflict, RoyaltyRecords
 from monarchy.variants import ROOT
 from test_approval import source
 import test_delivery as delivery
@@ -97,6 +97,13 @@ class IssueParentTests(unittest.TestCase):
                 self.assertNotIn(displaced, text)
                 self.assertEqual(len(orders['rule_ids']), len(set(orders['rule_ids'])))
 
+        secretary = ' '.join(self.cli('orders', 'secretary', '--project', PROJECT)['text'].split())
+        self.assertIn('Classify a PR-only item before reserving an issue parent', secretary)
+        self.assertIn('Give the Queen a decision only when the operator must change authority', secretary)
+        self.assertIn("the Queen's declaration of the step and its existing grant", secretary)
+        self.assertNotIn('Select open PRs', secretary)
+        self.assertNotIn('sources in an owner review box', secretary)
+
     def call(self, action, req):
         target = self.root / 'input.json'
         target.write_text(json.dumps(req))
@@ -135,10 +142,12 @@ class IssueParentTests(unittest.TestCase):
     def bind(self):
         self.call('bind-parent', self.request('bind-parent', self.native, number=1))
 
-    def stage(self, stage, /, action='admit', observation=None, **overrides):
+    def stage(self, stage, /, action='admit', observation=None, *, attempt='', **overrides):
         ids = dict(thread='child-' + stage, task='task-' + stage, run='run-' + stage, stage=stage)
         if stage == 'review':
             ids['thread'] = 'independent'
+        for key in ('thread', 'task', 'run'):
+            ids[key] += attempt
         native = dict(self.native, **ids, candidate=self.lane()['candidate_id'], branch=self.lane()['branch'],
                       parent='parent', relationship='subagent', authority_verified=True,
                       isolated_writer=True, fresh_review=True, head=delivery.HEAD, base=delivery.BASE,
@@ -332,10 +341,175 @@ class IssueParentTests(unittest.TestCase):
                      ('tick', 'legacy')]:
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 self.cli(*args)
-        self.records.prepare_operation('legacy-send', 'legacy', 'send_message', {})
+        with self.assertRaises(Conflict):
+            self.records.prepare_operation('legacy-send', 'legacy', 'send_message', {})
         with self.assertRaises(SystemExit):
             self.cli('deliver', 'legacy-send')
-        self.assertEqual(self.records.get_operation('legacy-send')['state'], 'prepared')
+
+    def test_superseded_reviewer_settles_original_pair_without_review_credit(self):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('implement'))
+        self.call('return', self.stage('implement', 'return', dict(kind='published', pr=12,
+                  head=delivery.HEAD, base=delivery.BASE, stopped_ref='stopped', watch_ref='watch',
+                  head_repository=PROJECT, head_branch='work/item-1')))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        self.call('admit', self.stage('review'))
+        new_base = 'd' * 40
+        inventory = delivery.DeliveryTests.native_input(self, 12, 'PullRequest', headRefOid=delivery.HEAD,
+                                baseRefOid=new_base, headRefName='work/item-1')
+        self.call('refill', self.request('refill', **inventory))
+        self.assertEqual(self.lane()['base'], new_base)
+        stale = dict(kind='findings', reason='stale finding', head=delivery.HEAD,
+                     base=delivery.BASE, evidence='old-review', stopped_ref='stopped')
+        for base in (delivery.BASE, new_base):
+            with self.assertRaises(SystemExit):
+                self.call('return', self.stage('review', 'return', stale, base=base))
+        terminal = dict(kind='superseded', reason='base changed', stopped_ref='stopped')
+        proof = dict(quiescent=True, stopped_ref='stopped')
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('review', 'return', terminal, base=new_base, **proof))
+        self.call('return', self.stage('review', 'return', terminal, **proof))
+        lane = self.lane()
+        self.assertEqual((lane['base'], lane['state'], lane['session']), (new_base, 'awaiting-review', None))
+        self.assertNotIn('decision_id', lane)
+        self.assertNotIn('stage_assignment', lane)
+        self.assertNotIn('old-review', str(lane))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('ship'))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', base=new_base))
+        self.call('admit', self.stage('review', attempt='-new', base=new_base))
+
+    def settle_writer(self, disposition, status):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('implement'))
+        result = dict(kind=disposition, reason='work interrupted', stopped_ref='host-stopped')
+        proof = dict(status=status, stopped_ref='host-stopped', quiescent=True)
+        for wrong in (dict(quiescent=False), dict(status='running'), dict(stopped_ref='other'),
+                      dict(parent='another-parent'), dict(task='another-task'), dict(run='another-run')):
+            with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
+                self.call('return', self.stage('implement', 'return', result, **{**proof, **wrong}))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('implement', attempt='-replacement'))
+        self.assertEqual(self.cli('delivery', 'state', PROJECT)['charged'], 1)
+        req = self.stage('implement', 'return', result, **proof)
+        self.call('return', req)
+        state = self.cli('delivery', 'state', PROJECT)
+        self.assertEqual(state['charged'], 0)
+        self.assertEqual(state['lanes'][0]['state'], 'blocked')
+        self.assertIsNone(self.lane()['head'])
+        self.assertTrue(self.call('return', req)['replayed'])
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('implement', attempt='-replacement'))
+        self.call('observe', self.request('observe', number=1, observation=dict(
+                  kind='unblocked', evidence='setup-restored', authorization_ref='original-grant')))
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.call('admit', self.stage('implement', attempt='-replacement'))
+
+    def test_cancelled_writer_releases_only_after_quiescence(self):
+        self.settle_writer('cancelled', 'cancelled')
+
+    def test_blocked_writer_releases_only_after_quiescence(self):
+        self.settle_writer('blocked', 'completed')
+
+    def test_deferred_return_after_pause_persists_evidence_and_wake_across_replay(self):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('plan'))
+        self.cli('control', 'pause', '--owner-message', 'pause')
+        req = self.stage('plan', 'return', {'evidence': 'plan-result'})
+        req['wake'] = {'kind': 'reconciliation', 'ref': 'after-plan'}
+        self.events[req['event']]['request_digest'] = digest(req)
+        before = self.cli('delivery', 'state', PROJECT)
+        for action, attempted in [('return', req), ('admit', self.stage('test'))]:
+            with self.assertRaises(SystemExit):
+                self.call(action, attempted)
+        self.assertEqual(before, self.cli('delivery', 'state', PROJECT))
+        box = self.cli('control', 'resume', '--owner-message', 'resume')
+        answer = self.root / 'answer.json'
+        answer.write_text('{"accept":true}')
+        self.cli('answer', box['decision_id'], str(answer), '--revision', str(box['revision']),
+                 '--owner-message', 'resume-confirmed')
+        self.cli('control', 'apply', box['decision_id'])
+        self.call('return', req)
+        state = self.cli('delivery', 'state', PROJECT)
+        receipt = state['stage_returns'][0]
+        self.assertEqual(receipt['observation'], {'evidence': 'plan-result'})
+        self.assertEqual((receipt['event'], receipt['wake']), (req['event'], req['wake']))
+        self.assertEqual((state['lanes'][0]['event'], state['lanes'][0]['wake']), (req['event'], req['wake']))
+        next_admit = self.stage('test')
+        self.call('admit', next_admit)
+        self.assertTrue(self.call('return', req)['replayed'])
+        running = self.cli('delivery', 'state', PROJECT)['lanes'][0]
+        self.assertEqual((running['event'], running['wake']), (next_admit['event'], next_admit['wake']))
+        self.call('return', self.stage('test', 'return'))
+        newer = self.cli('delivery', 'state', PROJECT)
+        self.assertEqual(newer['stage_returns'][0], receipt)
+        self.assertNotEqual(newer['lanes'][0]['wake'], receipt['wake'])
+        self.assertTrue(self.call('return', req)['replayed'])
+        self.assertEqual(self.cli('delivery', 'state', PROJECT), newer)
+
+    def test_legacy_stage_migration_exposes_only_known_return_fields(self):
+        import sqlite3
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('plan'))
+        req = self.stage('plan', 'return')
+        self.call('return', req)
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE t3_stages DROP COLUMN receipt')
+            db.execute('PRAGMA user_version=9')
+        recovered = self.cli('delivery', 'state', PROJECT)['stage_returns']
+        self.assertEqual(recovered, [{'event': req['event'], 'number': 1,
+                          'assignment': {k: req[k] for k in ('task', 'run', 'thread', 'stage')}}])
+
+    def test_profile_switch_waits_for_conductor_recovery_and_writer_release(self):
+        from datetime import datetime, timezone
+        self.pin(self.project)
+        session = '22222222-2222-4222-8222-222222222222'
+        path = self.root / 'writer.json'
+        path.write_text(json.dumps(dict(task_id='work', repository=PROJECT, owner=session,
+            metadata=dict(authority_ref='grant', brief='Original work', execution_mode='writer',
+                          writer_branch=dict(repository=PROJECT, ref='work/item'),
+                          binding=dict(session_id=session, workspace_id='11111111-1111-4111-8111-111111111111',
+                                       repo=PROJECT)))))
+        task = self.cli('register', str(path))
+        operation = self.cli('prepare-dispatch', 'work')
+        op = operation['operation_id']
+        reservation = operation['request']['reservation_id']
+        args = ['--owner-repo', str(self.root), '--owner-commit', 'a'*40, '--runtime-profile', 't3']
+        pin = ['config', 'pin', *args, '--owner-message', 'approved-pin']
+        with patch('monarchy.__main__.sources', return_value=(self.owner, None)), patch(
+                'monarchy.__main__._git', side_effect=lambda root, *args: b'' if 'status' in args else b'a'*40):
+            for box in self.cli('config', 'founding', *args)['decisions']:
+                self.records.answer_decision(box['decision_id'], {'accept': True}, expected_revision=1,
+                                             owner_message='owner-answer')
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            self.records.set_operation_state(op, 'in_flight', expected_state='prepared')
+            self.records.set_operation_state(op, 'unknown', expected_state='in_flight')
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            self.assertIsNone(self.prefs.installation_profile())
+            with patch('monarchy.conductor.ConductorTransport._binding', return_value={'repo': PROJECT}), patch(
+                    'monarchy.conductor.ConductorTransport._scan_message', return_value={'event': 'original'}) as scan, patch(
+                    'monarchy.conductor.ConductorTransport._run', side_effect=AssertionError('unexpected transport call')):
+                self.assertEqual(self.cli('deliver', op)['state'], 'confirmed')
+                self.assertEqual(scan.call_args.args[0]['message_id'], operation['request']['message_id'])
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            self.records.record_outcome('stopped-proof', task['task_id'], dict(
+                kind='writer-custody', generation=task['generation'], session_id=session, writer_repository=PROJECT,
+                branch_ref='refs/heads/work/item', native_status='idle', processes_stopped=True,
+                background_work_clear=True, observed_at=datetime.now(timezone.utc).isoformat(),
+                evidence_refs=['native-process-readback']))
+            path.write_text(json.dumps(dict(kind='writer-stopped', outcome_id='stopped-proof')))
+            self.cli('backlog', 'release', reservation, str(path), '--receipt-id', 'release')
+            self.cli(*pin)
+            self.assertEqual(self.prefs.installation_profile()['id'], 't3')
 
     def test_runtime_selection_from_normal_config_commands(self):
         args = ['--owner-repo', str(self.root), '--owner-commit', 'a'*40, '--runtime-profile', 't3']

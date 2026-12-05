@@ -59,8 +59,10 @@ the missing capability and the agent responsible for the next check.
 
 ## Redirect work that crosses a boundary
 
-If the Queen starts doing implementation, take the brief back through the
-project coordinator. When routine setup is handed to the operator, find the
+Route implementation back through the project coordinator. The Queen may act
+as a declared last resort after you verify that no eligible agent can act and
+the Queen identifies the specific step and its existing grant. Preserve writer
+custody and independent review through that exception. When routine setup is handed to the operator, find the
 agent with access and verify the result. Flag an assignment outside its charter
 in the project or leadership channel, name its proper owner, redirect it and
 follow up on acceptance. Use the communication sections named in the

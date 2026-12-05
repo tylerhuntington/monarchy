@@ -381,7 +381,7 @@ class Delivery:
                 return {'project': project, 'revision': 0, 'host': None, 'lanes': [], 'scan': None}
             scan = json.loads(board['scan'])
             lanes = self._lanes(project)
-            return {
+            result = {
                 'project': project,
                 'revision': board['revision'],
                 'host': board['host'],
@@ -390,6 +390,12 @@ class Delivery:
                 'charged': self._capacity(project, lanes, scan['occupied']),
                 'prerequisites': self._prerequisites(project),
             }
+
+            if 't3_scope' in scan:
+                result['stage_returns'] = [json.loads(row[0]) for row in self.db.execute(
+                    'SELECT receipt FROM t3_stages WHERE project=? AND receipt IS NOT NULL ORDER BY rowid',
+                    (project,))]
+            return result
 
     def candidate(self, project, number):
         row = self.db.execute(

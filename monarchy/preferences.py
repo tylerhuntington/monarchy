@@ -240,6 +240,19 @@ class Preferences:
         def approve():
             if self._selection(project, profile) != selection:
                 raise Conflict('installation profile changed during pinning')
+            if project is None and selection is not None and self.installation_profile() is None:
+                # put_pin holds the same write transaction as dispatch preparation.
+                db = self.records._connection
+                if db.execute("""
+                    SELECT 1 FROM operations WHERE state IN ('prepared','in_flight','unknown')
+                    UNION ALL SELECT 1 FROM dispatch_reservations WHERE state='held'
+                    UNION ALL SELECT 1 FROM events WHERE processed_at IS NULL
+                    UNION ALL SELECT 1 FROM delivery_lanes WHERE
+                        json_extract(data,'$.state') IN ('running','reviewing','uncertain')
+                        OR json_extract(data,'$.dispatch_operation') IS NOT NULL
+                    LIMIT 1
+                """).fetchone():
+                    raise Conflict('settle outstanding Conductor operations, returns and custody before selecting T3')
             self._effective_candidate(owner, project, selection)
             self._approved(config)
             review = self._pin_review(owner, project, config, selection)

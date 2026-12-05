@@ -11,7 +11,8 @@ ROOT = Path(__file__).with_name('t3')
 ROUTING_RULES = {
     'queen': {'delivery.owner-review', 'voice.manual-steps', 'priority.owner-followup',
               'conversation.owner-controls', 'voice.plain-language', 'review.visible-evidence'},
-    'secretary': {'delivery.supervision', 'priority.followup', 'coordination.owner-channel'},
+    'secretary': {'delivery.supervision', 'priority.followup', 'coordination.owner-channel',
+                  'backlog.selection', 'backlog.capacity-review'},
     'worker': {'worker.report-route', 'delivery.worker-return'},
 }
 

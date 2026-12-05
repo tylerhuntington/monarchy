@@ -207,7 +207,7 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in range(10):
+                if version not in range(11):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
@@ -451,11 +451,22 @@ class RoyaltyRecords:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS t3_stages (
                     environment TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL, thread TEXT NOT NULL,
                     project TEXT NOT NULL, number INTEGER NOT NULL, stage TEXT NOT NULL,
-                    admitted TEXT NOT NULL, returned TEXT, PRIMARY KEY(environment,task),
+                    admitted TEXT NOT NULL, returned TEXT, receipt TEXT, PRIMARY KEY(environment,task),
                     UNIQUE(environment,run), UNIQUE(environment,thread),
                     FOREIGN KEY(project,number) REFERENCES delivery_lanes(project,number)
                 )""")
-                self._connection.execute("PRAGMA user_version = 9")
+                if 'receipt' not in {row['name'] for row in self._connection.execute(
+                        'PRAGMA table_info(t3_stages)')}:
+                    if version >= 10:
+                        raise RecordError('royalty database is missing stage return evidence')
+                    self._connection.execute('ALTER TABLE t3_stages ADD COLUMN receipt TEXT')
+                    # Earlier versions retained the event and identity but no result or wake.
+                    self._connection.execute("""
+                        UPDATE t3_stages SET receipt=json_object('event', returned, 'number', number,
+                            'assignment', json_object('task', task, 'run', run, 'thread', thread, 'stage', stage))
+                        WHERE returned IS NOT NULL
+                    """)
+                self._connection.execute("PRAGMA user_version = 10")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()
@@ -980,6 +991,8 @@ class RoyaltyRecords:
             if (existing["task_id"], existing["kind"], existing["request"]) != (task_id, kind, encoded):
                 raise Conflict("operation identity was reused with different content")
             return self._decode(existing)
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self)
         self.get_task(task_id)
         if decision_reference is not None:
             decision = self.get_decision(decision_reference[0])

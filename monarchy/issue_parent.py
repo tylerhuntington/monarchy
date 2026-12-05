@@ -2,7 +2,7 @@
 from .delivery import _fields, _number, _text
 from .orders import render
 from .preferences import Preferences, accepted, digest
-from .records import Conflict, owner_answered
+from .records import Conflict, _payload, owner_answered
 from . import t3_readback
 
 # The existing delivery lane owns capacity, source, PR, grant and decision.
@@ -161,14 +161,15 @@ def _admit(board, project, req, lane, evidence, binding):
         (binding['environment'], assignment['task'], assignment['run'], session),
     ).fetchone():
         raise Conflict('stage requires a fresh delegated child, task and run')
-    board.db.execute('INSERT INTO t3_stages VALUES(?,?,?,?,?,?,?,?,NULL)',
+    board.db.execute('INSERT INTO t3_stages(environment,task,run,thread,project,number,stage,admitted) '
+                     'VALUES(?,?,?,?,?,?,?,?)',
                      (binding['environment'], assignment['task'], assignment['run'], session,
                       project, lane['number'], stage, req['event']))
     if stage in {'implement', 'review'}:
         board._start(project, lane, req, {'session': session, 'native_ref': req['event']})
     elif stage not in {'verify', 'ship'}:
         lane['builders'].append(session)
-    lane['stage_assignment'] = assignment
+    lane.update(stage_assignment=assignment, event=req['event'], wake=req['wake'])
     occupied = evidence.get('occupied')
     if (not isinstance(occupied, list) or len(occupied) > 100
             or len({_text(v, 'occupied worker') for v in occupied}) != len(occupied)
@@ -207,19 +208,52 @@ def _check_return_receipts(project, lane, binding, assignment, observation, evid
         raise Conflict('native stage result or parent receipt differs from the return')
 
 
+def _settle_terminal(board, project, req, lane, assignment, observation, native):
+    _fields(observation, ['kind', 'reason', 'stopped_ref'])
+    kind = observation['kind']
+    reason = _text(observation['reason'], 'terminal stage reason')
+    stopped = _text(observation['stopped_ref'], 'terminal custody evidence')
+    if (native.get('status') not in {'completed', 'cancelled', 'blocked'}
+            or native.get('quiescent') is not True or native.get('stopped_ref') != stopped
+            or (kind == 'cancelled' and native['status'] != 'cancelled')):
+        raise Conflict('terminal return needs verified quiescence of the admitted run and its effects')
+    board._settled(project, lane, stopped)
+    if kind == 'superseded':
+        current = lane.get('local_candidate') or lane
+        if (assignment['stage'] != 'review' or lane['state'] != 'reviewing'
+                or all(current.get(k) == assignment[k] for k in ('head', 'base'))):
+            raise Conflict('superseded review requires a changed candidate')
+        lane['state'] = 'awaiting-review'
+    elif lane['state'] in {'selected', 'running', 'reviewing', 'awaiting-review'}:
+        lane['resume_review'] = lane['state'] in {'reviewing', 'awaiting-review'}
+        lane['state'] = 'blocked'
+    # Publication, approval and endpoint obligations survive an unsuccessful
+    # ship or verify stage. A fresh child may retry after reconciliation.
+    if lane.get('assignment'):
+        lane['last_assignment'] = lane.pop('assignment')
+    lane.update(session=None, owner=req['host'], reason=reason)
+
+
 def _return(board, project, req, lane, evidence, binding):
     native, assignment = _assignment(lane, req, evidence, binding)
-    if assignment['stage'] in {'review', 'ship', 'verify'}:
-        _verify_candidate(lane, native)
-        assignment.update(head=native['head'], base=native['base'])
-    if lane.get('stage_assignment') != assignment or native.get('status') != 'completed':
-        raise Conflict('return requires the admitted child and its completed native run')
     stage = assignment['stage']
+    if stage in {'review', 'ship', 'verify'}:
+        assignment.update(head=native.get('head'), base=native.get('base'))
+    if lane.get('stage_assignment') != assignment:
+        raise Conflict('return requires the admitted child, run and candidate')
     observation = req['observation']
     if not isinstance(observation, dict):
         raise Conflict('stage needs a typed result')
+    terminal = observation.get('kind') in {'cancelled', 'blocked', 'superseded'}
+    if not terminal:
+        if native.get('status') != 'completed':
+            raise Conflict('successful return requires a completed native run')
+        if stage in {'review', 'ship', 'verify'}:
+            _verify_candidate(lane, native)
     _check_return_receipts(project, lane, binding, assignment, observation, evidence, native)
-    if stage in RETURNS:
+    if terminal:
+        _settle_terminal(board, project, req, lane, assignment, observation, native)
+    elif stage in RETURNS:
         if observation.get('kind') not in RETURNS[stage]:
             raise Conflict('return kind differs from the admitted stage')
         # Reuse the existing packet, published candidate, settlement and owner
@@ -249,8 +283,17 @@ def _return(board, project, req, lane, evidence, binding):
     if observation.get('kind') == 'review-ready':
         lane['issue_parent']['packet_owner'] = binding['thread']
     lane.pop('stage_assignment')
-    board.db.execute('UPDATE t3_stages SET returned=? WHERE environment=? AND task=?',
-                     (req['event'], binding['environment'], assignment['task']))
+    lane.update(event=req['event'], wake=req['wake'])
+    receipt = {'assignment': assignment, 'parent': binding['thread'], 'number': lane['number'],
+               'event': req['event'], 'wake': req['wake'], 'observation': observation,
+               'result_digest': native['result_digest']}
+    saved = board.db.execute(
+        'UPDATE t3_stages SET returned=?, receipt=? WHERE environment=? AND task=? AND run=? '
+        'AND thread=? AND returned IS NULL',
+        (req['event'], _payload(receipt), binding['environment'], assignment['task'],
+         assignment['run'], assignment['thread']))
+    if saved.rowcount != 1:
+        raise Conflict('stage custody no longer matches the unreturned native assignment')
     return {'returned': assignment, 'state': lane['state']}
 
 
