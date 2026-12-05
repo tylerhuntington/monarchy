@@ -3,7 +3,7 @@
 Scope of the royalty and approved projects:
 Owner authority reference and trusted input route:
 Current Queen workspace/session:
-Current Secretary workspace/session:
+Current Emissary workspace/session:
 Role profiles and spending constraints:
 Founding profile and timezone decision references:
 Owner/project source pins, full commits and SHA-256 digests:

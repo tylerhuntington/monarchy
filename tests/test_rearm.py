@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from monarchy.rearm import settings_snippet, wait, run_hook
-from monarchy.records import CourtRecords, RecordError
+from monarchy.records import RoyaltyRecords, RecordError
 from monarchy.controls import Controls
 from monarchy.preferences import Preferences, digest
 from monarchy.cadence import Cadence
@@ -48,7 +48,7 @@ class RearmTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.records = CourtRecords(Path(self.directory.name) / 'private.db')
+        self.records = RoyaltyRecords(Path(self.directory.name) / 'private.db')
         self.addCleanup(self.records.close)
         with patch('monarchy.records._now', return_value='2026-01-01T00:00:00+00:00'):
             self.records.create_task('task', PROJECT, 'builder', metadata={
@@ -144,7 +144,7 @@ class RearmTests(unittest.TestCase):
             self.assertEqual(row['state'], 'pending')
             self.assertIsNone(row['receipt_id'])
         clock = Clock()
-        with CourtRecords(self.records.path) as reopened:
+        with RoyaltyRecords(self.records.path) as reopened:
             second = wait(reopened, project=PROJECT, secretary_session=SECRETARY,
                           max_seconds=65, poll_seconds=60, now=lambda: NOW, clock=clock, sleep=clock.sleep)
             self.assertEqual(second['reason'], 'timeout')
@@ -275,7 +275,7 @@ class PinnedRoutingTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.records = CourtRecords(Path(self.directory.name) / 'private.db')
+        self.records = RoyaltyRecords(Path(self.directory.name) / 'private.db')
         self.addCleanup(self.records.close)
         self.now = NOW.replace(hour=8, minute=1)
         prefs = Preferences(self.records)

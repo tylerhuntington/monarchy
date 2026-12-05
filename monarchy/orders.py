@@ -32,7 +32,7 @@ INVARIANT_RULE_IDS = TEMPLATE_INVARIANT_RULE_IDS | DATA_RULE_IDS
 SETTING_KEYS = (
     'voice.max_lines', 'voice.zone', 'voice.forbidden_characters', 'forwards.max_lines', 'forwards.max_chars',
     'reports.max_lines', 'reports.max_chars', 'failures.identical_limit', 'failures.no_progress_limit',
-    'court.paused', 'court.stopped', 'court.away', 'owner.local_bridge_policy',
+    'royalty.paused', 'royalty.stopped', 'royalty.away', 'owner.local_bridge_policy',
 )
 LEADERSHIP_KEYS = (
     'prompts.abandoned_minutes', 'cadence.sweep_minutes', 'cadence.report_overdue_minutes',
@@ -148,6 +148,8 @@ def render(role, config):
     Only the selected role's notes and needed settings are disclosed. Project
     values and provenance are bounded JSON data, not Markdown instructions.
     """
+    if role == 'emissary':
+        role = 'secretary'
     if type(role) is not str or role not in ROLES:
         raise OrdersError('unknown standing orders role')
     if type(config) is not dict or len(config) > 256:

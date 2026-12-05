@@ -20,13 +20,13 @@ The extractor validates all archive paths and internal symlinks before writing.
 It refuses an existing destination. The offline tests exercise the upstream
 `fm-branch-outcome.sh` command with an isolated operational home; Bash and jq are
 required for that compatibility test. This proves that specific store behavior,
-not native Conductor support or an unattended court.
+not native Conductor support or an unattended royalty.
 
 Updates require a new pinned revision and digest, review of upstream changes,
 and fresh compatibility tests. Keep internal upstream names intact and record
 patches explicitly. The current snapshot has no Monarchy patches.
 
-The court runtime does not import or launch this snapshot. Its only executable
+The royalty runtime does not import or launch this snapshot. Its only executable
 use in this release is the explicit outcome compatibility test. Monarchy owns
 its Python/SQLite runtime; upstream changes require a deliberate new pin and
 compatibility run.

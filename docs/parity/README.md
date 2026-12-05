@@ -46,7 +46,7 @@ values, three standing-order rules and the non-omittable check-custody invariant
 delivery admission, retained uncertain attempts, current report/observation
 evidence, calendar occurrences and explicit census coverage.
 `tests/test_rearm.py` and `tests/test_cadence_cli.py` exercise bounded waits,
-process persistence, owner holds and internal Secretary supervision without
+process persistence, owner holds and internal Emissary supervision without
 installing a hook or calling a native service.
 
 The no-progress key proves the default and rendered stop policy, as the earlier

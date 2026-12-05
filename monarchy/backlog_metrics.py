@@ -166,18 +166,11 @@ def review(records, project, metrics, *, observed_at, source_refs):
                  'metrics':measured,'answer_effect':'review-record-only',
                  'question':'How should this measured backlog trial be recorded?',
                  'options':['Record Review (Recommended)','Request Separate Scope Proposal']}
-        task_id='court.backlog-review'
+        task_id=records._system_task('backlog-review', 'backlog-review')
         decision_id=identity('backlog-review-decision',grant['grant_id'])
         encoded=_payload(payload)
         db=records._connection
-        task_meta=_payload({'kind':'backlog-review'})
         at=current.isoformat()
-        db.execute('INSERT OR IGNORE INTO tasks VALUES(?,?,?,?,?,?,?)',
-                   (task_id,'monarchy/court','queen',1,task_meta,at,at))
-        task=records.get_task(task_id)
-        if (task['repository'],task['owner'],task['generation'],_payload(task['metadata']))!=(
-                'monarchy/court','queen',1,task_meta):
-            raise Conflict('backlog review task custody changed')
         previous=db.execute('SELECT * FROM decisions WHERE decision_id=? ORDER BY revision DESC LIMIT 1',
                             (decision_id,)).fetchone()
         if previous:

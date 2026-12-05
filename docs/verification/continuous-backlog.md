@@ -28,12 +28,12 @@ those records.
 | Delivery and reconciliation | Observed | Initial delivery readback was delayed, leaving the original operation unknown. Read-only reconciliation confirmed that same operation and native message identity without creating another dispatch. |
 | Worker result | Observed | The actual worker transcript reported the expected full checkout revision, branch, README hash and first heading, with a clean tracked tree. An independent read of the immutable Git blob matched the result. The worker reported only foreground reads and no background or external work. |
 | Trial revocation | Observed | The grant was revoked after the result under the original trial's retirement scope. Revocation alone does not release writer custody. |
-| Stopped-process custody | Observed | The Secretary independently inspected the completed native turn, process tree and listeners after admission. The task's command subprocesses had exited and no task background or external work remained. Provider processes remained resident and idle; they were not killed. The exact reservation was released, and a fresh journal read confirmed both released custody and revoked authority. |
+| Stopped-process custody | Observed | The Emissary independently inspected the completed native turn, process tree and listeners after admission. The task's command subprocesses had exited and no task background or external work remained. Provider processes remained resident and idle; they were not killed. The exact reservation was released, and a fresh journal read confirmed both released custody and revoked authority. |
 | Private retention | Verified | An independent fetch of the exact private archive commit verified all 49 selected files (455,663 bytes) against their manifest sizes and SHA-256 values. Repository visibility was private before and after verification. SQLite recovery and integrity checks passed; raw transcript windows and credentials were excluded. |
 
 The worker returned a plain transcript result. Correlating that result with the
 original dispatch does not establish native `monarchy.report` envelope delivery,
-`Court.ingest` or `accept_report`. A worker's statement that it stopped also does
+report ingestion or `accept_report`. A worker's statement that it stopped also does
 not replace independent process evidence.
 
 An earlier activation question was interrupted by a host shutdown without a

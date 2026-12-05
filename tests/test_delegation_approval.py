@@ -6,8 +6,8 @@ import unittest
 
 from monarchy.delegation import Delegation
 from monarchy.preferences import Preferences, digest
-from monarchy.records import CourtRecords, Conflict, RecordError
-from monarchy.supervision import Court
+from monarchy.records import RoyaltyRecords, Conflict, RecordError
+from monarchy.supervision import Royalty
 from test_approval import source
 
 
@@ -35,7 +35,7 @@ class Transport:
 class DelegationApprovalTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.records = CourtRecords(Path(self.temp.name) / 'royalty.db')
+        self.records = RoyaltyRecords(Path(self.temp.name) / 'royalty.db')
         self.prefs = Preferences(self.records)
         owner = source({'voice.zone': 'UTC'}, 'owner')
         project = source({'project.repository': PROJECT, 'project.required_checks': ['unit']}, 'project')
@@ -50,15 +50,15 @@ class DelegationApprovalTests(unittest.TestCase):
                          'brief': 'Review an internal change.'}})
         self.records.create_task('task', PROJECT, WORKER, metadata=task['metadata'])
         self.transport = Transport()
-        self.court = Court(self.records, self.transport)
+        self.royalty = Royalty(self.records, self.transport)
         self.delegation = Delegation(self.records)
         self.records.record_event('completed', 'task', 1, WORKER, 'completed',
             {'summary': 'Ready for review.', 'source_revision': HEAD})
-        self.court.tick('task')
+        self.royalty.tick('task')
         self.evidence = {'repository': PROJECT, 'candidate_id': 'pr-17', 'source_revision': HEAD,
             'findings': [], 'checks': [{'name': 'unit', 'repository': PROJECT,
                 'source_revision': HEAD, 'status': 'completed', 'conclusion': 'success'}]}
-        outcome = self.court.verify('task', source_revision=HEAD, observed_revision=HEAD,
+        outcome = self.royalty.verify('task', source_revision=HEAD, observed_revision=HEAD,
                                     reviewer='independent-reviewer', evidence=self.evidence)
         candidate = {'candidate_id': 'pr-17', 'repository': PROJECT, 'source_revision': HEAD,
                      'generation': 1, 'outcome_id': outcome['outcome_id'],
@@ -94,50 +94,50 @@ class DelegationApprovalTests(unittest.TestCase):
         self.answer(current_head=HEAD)
         for head in (None, 'c' * 40):
             with self.subTest(stage='prepare', head=head), self.assertRaises(RecordError):
-                self.court.prepare_answer('target', current_head=head)
-        operation = self.court.prepare_answer('target', current_head=HEAD)
+                self.royalty.prepare_answer('target', current_head=head)
+        operation = self.royalty.prepare_answer('target', current_head=HEAD)
         self.assertNotIn('current_head', operation['request'])
         for head in (None, 'c' * 40):
             with self.subTest(stage='admission', head=head), self.assertRaises(RecordError):
-                self.court.deliver(operation['operation_id'], current_head=head)
+                self.royalty.deliver(operation['operation_id'], current_head=head)
             self.assertEqual(self.records.get_operation(operation['operation_id'])['state'], 'prepared')
             self.assertEqual(self.transport.writes, 0)
-        self.assertEqual(self.court.deliver(operation['operation_id'], current_head=HEAD)['state'], 'confirmed')
+        self.assertEqual(self.royalty.deliver(operation['operation_id'], current_head=HEAD)['state'], 'confirmed')
         self.assertEqual(self.transport.writes, 1)
 
     def test_uncertain_internal_answer_reconciles_after_head_drift_and_revoke(self):
         self.answer(current_head=HEAD)
-        operation = self.court.prepare_answer('target', current_head=HEAD)
+        operation = self.royalty.prepare_answer('target', current_head=HEAD)
         self.transport.uncertain = True
-        self.assertEqual(self.court.deliver(operation['operation_id'], current_head=HEAD)['state'], 'unknown')
+        self.assertEqual(self.royalty.deliver(operation['operation_id'], current_head=HEAD)['state'], 'unknown')
         self.delegation.revoke(PROJECT, CATEGORY, owner_message='revoke-during-uncertainty')
         self.transport.uncertain = False
-        self.assertEqual(self.court.deliver(operation['operation_id'], current_head='c' * 40)['state'], 'confirmed')
-        self.court.deliver(operation['operation_id'])
+        self.assertEqual(self.royalty.deliver(operation['operation_id'], current_head='c' * 40)['state'], 'confirmed')
+        self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes, 1)
 
     def test_revocation_between_preflight_and_send_admission_prevents_native_write(self):
         self.answer(current_head=HEAD)
-        operation = self.court.prepare_answer('target', current_head=HEAD)
+        operation = self.royalty.prepare_answer('target', current_head=HEAD)
         self.transport.before = lambda: self.delegation.revoke(PROJECT, CATEGORY,
                                                               owner_message='racing-revoke')
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'], current_head=HEAD)
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'], current_head=HEAD)
         self.assertEqual(self.transport.writes, 0)
         self.assertEqual(self.records.get_operation(operation['operation_id'])['state'], 'prepared')
 
     def test_new_source_evidence_after_preparation_is_rechecked_at_admission(self):
         self.answer(current_head=HEAD)
-        operation = self.court.prepare_answer('target', current_head=HEAD)
+        operation = self.royalty.prepare_answer('target', current_head=HEAD)
         self.records.record_event('late-failure', 'task', 1, WORKER, 'failed',
                                   {'summary': 'A new issue needs review.'})
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'], current_head=HEAD)
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'], current_head=HEAD)
         self.assertEqual(self.transport.writes, 0)
 
     def test_configuration_change_after_preparation_requires_fresh_grant(self):
         self.answer(current_head=HEAD)
-        operation = self.court.prepare_answer('target', current_head=HEAD)
+        operation = self.royalty.prepare_answer('target', current_head=HEAD)
         self.prefs.override('voice.forbidden_characters', ['!'], owner_message='new-policy')
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'], current_head=HEAD)
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'], current_head=HEAD)
         self.assertEqual(self.transport.writes, 0)
 
     def test_general_category_cannot_answer_a_stale_task_using_a_new_grant(self):

@@ -14,7 +14,7 @@ from monarchy.conductor import MAX_TEXT_BYTES
 from monarchy.orders import render
 from monarchy.controls import Controls
 from monarchy.preferences import Preferences, admission_check
-from monarchy.records import CourtRecords, Conflict, RecordError
+from monarchy.records import RoyaltyRecords, Conflict, RecordError
 
 
 def source(data, layer):
@@ -28,8 +28,8 @@ def source(data, layer):
 class ControlTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self.tmp.name) / 'court.db'
-        self.records = CourtRecords(self.path)
+        self.path = Path(self.tmp.name) / 'royalty.db'
+        self.records = RoyaltyRecords(self.path)
         self.controls = Controls(self.records)
         self.prefs = Preferences(self.records)
         self.profile = {'agent': 'codex', 'model': 'candidate-model', 'effort': 'high', 'fast_mode': False}
@@ -61,7 +61,7 @@ class ControlTests(unittest.TestCase):
     def test_bearings_uses_confirmed_line_cap_offline_even_during_drift(self):
         self.pin({'voice.max_lines': 1})
         self.records.close()
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.controls = Controls(self.records)
         before = self.records._connection.total_changes
         self.assertEqual(len(self.controls.command('bearings')['lines']), 1)
@@ -73,7 +73,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.records._connection.total_changes, before)
 
     def test_restrictive_commands_persist_and_replay_exactly(self):
-        for verb, key in [('pause', 'court.paused'), ('stop', 'court.stopped'), ('away', 'court.away')]:
+        for verb, key in [('pause', 'royalty.paused'), ('stop', 'royalty.stopped'), ('away', 'royalty.away')]:
             first = self.command(verb)
             self.assertEqual(self.command(verb), first)
             self.assertTrue(self.records.config_overrides()[key])
@@ -81,8 +81,8 @@ class ControlTests(unittest.TestCase):
             self.command('stop', message='request-pause')
         self.assertEqual(self.records._connection.execute('SELECT count(*) FROM overrides').fetchone()[0], 3)
         self.records.close()
-        self.records = CourtRecords(self.path)
-        self.assertEqual(set(self.records.config_overrides()), {'court.paused', 'court.stopped', 'court.away'})
+        self.records = RoyaltyRecords(self.path)
+        self.assertEqual(set(self.records.config_overrides()), {'royalty.paused', 'royalty.stopped', 'royalty.away'})
 
     def test_resume_requires_exact_answer_and_replay_preserves_later_pause(self):
         self.command('pause')
@@ -94,10 +94,10 @@ class ControlTests(unittest.TestCase):
         self.answer(box)
         receipt = self.controls.apply(box['decision_id'])
         self.assertEqual(self.records.config_overrides(), {})
-        self.assertEqual(receipt['receipt']['effects']['clear'], ['court.paused', 'court.stopped', 'court.away'])
+        self.assertEqual(receipt['receipt']['effects']['clear'], ['royalty.paused', 'royalty.stopped', 'royalty.away'])
         self.command('pause', message='later-pause')
         self.assertEqual(self.controls.apply(box['decision_id']), receipt)
-        self.assertTrue(self.records.config_overrides()['court.paused'])
+        self.assertTrue(self.records.config_overrides()['royalty.paused'])
 
     def test_later_pause_makes_unapplied_resume_stale(self):
         self.command('pause')
@@ -105,7 +105,7 @@ class ControlTests(unittest.TestCase):
         self.answer(box)
         self.command('stop')
         with self.assertRaises(Conflict): self.controls.apply(box['decision_id'])
-        self.assertEqual(self.records.config_overrides(), {'court.paused': True, 'court.stopped': True})
+        self.assertEqual(self.records.config_overrides(), {'royalty.paused': True, 'royalty.stopped': True})
 
     def test_refusal_or_loose_boolean_never_applies(self):
         for number, answer in enumerate([{'accept': False}, {'accept': 1}, {'accept': True, 'grant': True}]):
@@ -193,7 +193,7 @@ class ControlTests(unittest.TestCase):
         for verb, payload in cases:
             with self.assertRaises(ValueError): self.command(verb, payload)
         with self.assertRaises(ValueError): self.controls.command('pause')
-        for value in [{'court.paused': False}, {'profiles.worker': self.profile}, {'grant': True}]:
+        for value in [{'royalty.paused': False}, {'profiles.worker': self.profile}, {'grant': True}]:
             with self.assertRaises(ValueError): load(json.dumps(value), 'overrides')
         self.assertEqual(self.records._connection.execute('SELECT count(*) FROM overrides').fetchone()[0], 0)
 
@@ -203,7 +203,7 @@ class ControlTests(unittest.TestCase):
         self.answer(box)
         first = self.controls.apply(box['decision_id'])
         self.records.close()
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.controls = Controls(self.records)
         self.assertEqual(self.controls.apply(box['decision_id']), first)
         self.assertEqual(Preferences(self.records).show('example/project')['config']['profiles.secretary']['value'], self.profile)
@@ -223,7 +223,7 @@ class ControlTests(unittest.TestCase):
     def test_restrictive_override_and_other_project_state_survive_resume(self):
         self.prefs.override('backlog.builder_cap', 3, owner_message='project-cap', project='example/project')
         self.prefs.override('backlog.builder_cap', 2, owner_message='other-cap', project='example/other')
-        self.prefs.override('court.paused', True, owner_message='legacy-pause')
+        self.prefs.override('royalty.paused', True, owner_message='legacy-pause')
         box = self.command('resume')
         self.answer(box)
         self.controls.apply(box['decision_id'])
@@ -243,8 +243,8 @@ class ControlTests(unittest.TestCase):
     def test_receipt_corruption_is_rejected_even_for_numeric_boolean(self):
         result = self.command('pause')
         original = self.records._connection.execute('SELECT value FROM overrides').fetchone()[0]
-        for corrupt in [dict(result['receipt'], effects={'set': {'court.paused': 1}}),
-                        dict(result['receipt'], effects={'clear': ['court.paused']}),
+        for corrupt in [dict(result['receipt'], effects={'set': {'royalty.paused': 1}}),
+                        dict(result['receipt'], effects={'clear': ['royalty.paused']}),
                         dict(result['receipt'], request_owner_message='different-message')]:
             raw = json.dumps({'control': corrupt}, sort_keys=True, separators=(',', ':'))
             self.records._connection.execute('UPDATE overrides SET value=?', (raw,))
@@ -252,7 +252,7 @@ class ControlTests(unittest.TestCase):
             self.records._connection.execute('UPDATE overrides SET value=?', (original,))
 
     def test_altering_prefix_history_or_proposal_cannot_preserve_approval(self):
-        self.prefs.override('court.paused', True, owner_message='original-pause')
+        self.prefs.override('royalty.paused', True, owner_message='original-pause')
         box = self.command('resume')
         self.answer(box)
         self.controls.apply(box['decision_id'])
@@ -278,7 +278,7 @@ class ControlTests(unittest.TestCase):
         self.answer(box)
         barrier = threading.Barrier(2)
         def apply():
-            with CourtRecords(self.path) as records:
+            with RoyaltyRecords(self.path) as records:
                 barrier.wait(timeout=5)
                 return Controls(records).apply(box['decision_id'])
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -293,7 +293,7 @@ class ControlTests(unittest.TestCase):
         self.answer(box)
         barrier = threading.Barrier(2)
         def write(verb):
-            with CourtRecords(self.path) as records:
+            with RoyaltyRecords(self.path) as records:
                 control = Controls(records)
                 barrier.wait(timeout=5)
                 try:
@@ -303,7 +303,7 @@ class ControlTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(write, verb) for verb in ('resume', 'pause')]
             for future in futures: future.result(timeout=10)
-        self.assertTrue(self.records.config_overrides()['court.paused'])
+        self.assertTrue(self.records.config_overrides()['royalty.paused'])
 
     def test_full_render_budget_is_enforced_atomically_for_model_overlay(self):
         owner = {'voice.zone': 'UTC'}

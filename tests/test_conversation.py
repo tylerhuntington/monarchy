@@ -7,8 +7,8 @@ import unittest
 
 from monarchy.conversation import Conversation, prompt_policy, lint_text
 from monarchy.config import resolve
-from monarchy.records import CourtRecords, Conflict, RecordError
-from monarchy.supervision import Court
+from monarchy.records import RoyaltyRecords, Conflict, RecordError
+from monarchy.supervision import Royalty
 
 QUEEN = '33333333-3333-4333-8333-333333333333'
 SECRETARY = '44444444-4444-4444-8444-444444444444'
@@ -42,16 +42,16 @@ class ConversationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'royalty.db'
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.transport = Transport()
-        self.court = Court(self.records, self.transport)
+        self.royalty = Royalty(self.records, self.transport)
         self.conversation = Conversation(self.records)
         self.records.create_task('task', 'example/project', WORKER, metadata={
             'binding': binding(WORKER), 'queen_binding': binding(QUEEN),
             'secretary_binding': binding(SECRETARY), 'brief': 'Investigate source.'})
         self.records.record_event('blocked', 'task', 1, WORKER, 'blocked',
                                   {'summary': 'A scoped answer is needed.'})
-        self.court.tick('task')
+        self.royalty.tick('task')
         self.outcome = self.records.list_outcomes(task_id='task')[0]['outcome_id']
 
     def tearDown(self):
@@ -68,10 +68,10 @@ class ConversationTests(unittest.TestCase):
     def test_unknown_holds_before_any_native_write_and_queue_survives_restart(self):
         operation = self.prepare()
         self.assertEqual(operation['request']['text'], '[secretary] One scoped answer is needed.')
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes, 0)
         self.assertEqual(self.records.get_operation(operation['operation_id'])['state'], 'prepared')
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             self.assertEqual(Conversation(other).prepare_forward(self.outcome,
                 'One scoped answer is needed.')['operation_id'], operation['operation_id'])
         with self.assertRaises(Conflict): self.prepare('Different summary.')
@@ -79,19 +79,19 @@ class ConversationTests(unittest.TestCase):
     def test_real_state_cycle_releases_exact_operation_once(self):
         operation = self.prepare()
         self.conversation.observe(QUEEN, 'box', 'open')
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'])
         self.conversation.observe(QUEEN, 'box', 'close')
-        self.assertEqual(self.court.deliver(operation['operation_id'])['state'], 'confirmed')
-        self.court.deliver(operation['operation_id'])
+        self.assertEqual(self.royalty.deliver(operation['operation_id'])['state'], 'confirmed')
+        self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes, 1)
 
     def test_away_explicitly_holds_legacy_queen_forwards(self):
         from monarchy.preferences import Preferences
         self.closed()
         operation=self.prepare()
-        Preferences(self.records).override('court.away', True, owner_message='owner-away')
+        Preferences(self.records).override('royalty.away', True, owner_message='owner-away')
         with self.assertRaises(Conflict):
-            self.court.deliver(operation['operation_id'])
+            self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes,0)
         self.assertEqual(self.records.get_operation(operation['operation_id'])['state'],'prepared')
 
@@ -118,7 +118,7 @@ class ConversationTests(unittest.TestCase):
         self.conversation.observe(QUEEN, 'first', 'open')
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'second', 'open')
         self.conversation.observe(QUEEN, 'second', 'close')
-        with self.assertRaises(Conflict): self.court.deliver(self.prepare()['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(self.prepare()['operation_id'])
         self.assertEqual(self.transport.writes, 0)
 
     def test_replayed_pre_hook_cannot_resurrect_a_completed_prompt(self):
@@ -126,7 +126,7 @@ class ConversationTests(unittest.TestCase):
         operation = self.prepare()
         self.records.set_operation_state(operation['operation_id'], 'in_flight', expected_state='prepared')
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'box', 'open')
-        self.court.deliver(operation['operation_id'])
+        self.royalty.deliver(operation['operation_id'])
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'box', 'open')
 
     def test_failed_close_becomes_unknown_and_duplicate_close_cannot_clear_it(self):
@@ -134,7 +134,7 @@ class ConversationTests(unittest.TestCase):
         self.conversation.observe(QUEEN, 'box', 'unknown')
         self.conversation.observe(QUEEN, 'box', 'close')
         self.assertEqual(self.conversation.status(QUEEN)['state'], 'unknown')
-        with self.assertRaises(Conflict): self.court.deliver(self.prepare()['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(self.prepare()['operation_id'])
 
     def test_close_without_matching_open_never_establishes_closed(self):
         self.conversation.observe(QUEEN, 'missing', 'close')
@@ -154,7 +154,7 @@ class ConversationTests(unittest.TestCase):
         self.records._connection.execute('UPDATE prompt_observations SET observed_at=?', (old,))
         self.conversation.observe(QUEEN, 'unseen', 'unknown')
         self.assertEqual(self.conversation.status(QUEEN)['state'], 'unknown')
-        with self.assertRaises(Conflict): self.court.deliver(self.prepare()['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(self.prepare()['operation_id'])
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'next', 'open')
         self.assertEqual(self.transport.writes, 0)
 
@@ -164,24 +164,24 @@ class ConversationTests(unittest.TestCase):
         cancelled = self.conversation.observe(QUEEN, 'first', 'cancel')
         self.assertEqual((cancelled['state'], cancelled['reason']), ('unknown', 'native-cancelled'))
         self.assertEqual(self.conversation.observe(QUEEN, 'first', 'cancel'), cancelled)
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'])
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'first', 'open')
         self.assertEqual(self.conversation.observe(QUEEN, 'first', 'close'), cancelled)
-        with CourtRecords(self.path) as reopened:
+        with RoyaltyRecords(self.path) as reopened:
             next_box = Conversation(reopened).observe(QUEEN, 'second', 'open')
         self.assertEqual((next_box['state'], next_box['reason']), ('open', 'answer-required'))
         self.assertEqual(self.conversation.observe(QUEEN, 'second', 'open'), next_box)
         old = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
         self.records._connection.execute('UPDATE prompt_observations SET observed_at=?', (old,))
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'])
         for action in ('cancel', 'close', 'unknown'):
             self.conversation.observe(QUEEN, 'first', action)
             self.assertEqual(self.conversation.status(QUEEN)['prompt_id'], 'second')
             self.assertEqual(self.conversation.status(QUEEN)['reason'], 'answer-required')
         closed = self.conversation.observe(QUEEN, 'second', 'close')
         self.assertEqual((closed['state'], closed['reason']), ('closed', None))
-        self.assertEqual(self.court.deliver(operation['operation_id'])['state'], 'confirmed')
-        self.court.deliver(operation['operation_id'])
+        self.assertEqual(self.royalty.deliver(operation['operation_id'])['state'], 'confirmed')
+        self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes, 1)
 
     def test_successive_cancellations_keep_reopened_questions_held_past_expiry(self):
@@ -200,7 +200,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual((observation['state'], observation['reason']), ('unknown', None))
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'second', 'open')
         self.conversation.observe(QUEEN, 'first', 'close')
-        with self.assertRaises(Conflict): self.court.deliver(self.prepare()['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(self.prepare()['operation_id'])
 
     def test_unknown_after_native_cancellation_removes_reopen_permission(self):
         self.conversation.observe(QUEEN, 'first', 'open')
@@ -226,7 +226,7 @@ class ConversationTests(unittest.TestCase):
             observation = self.conversation.observe(QUEEN, prompt_id, 'cancel')
             self.assertEqual((observation['state'], observation['reason']), ('unknown', None))
             with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'next', 'open')
-        with self.assertRaises(Conflict): self.court.deliver(self.prepare()['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(self.prepare()['operation_id'])
 
     def test_reopen_refuses_any_historically_seen_id_including_unmatched_callback(self):
         # A legacy journal may retain a callback without its matching open.
@@ -252,7 +252,7 @@ class ConversationTests(unittest.TestCase):
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'second', 'open')
         self.records.set_operation_state(operation['operation_id'], 'unknown', expected_state='in_flight')
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'second', 'open')
-        self.court.deliver(operation['operation_id'])
+        self.royalty.deliver(operation['operation_id'])
         self.conversation.observe(QUEEN, 'second', 'open')
         self.assertEqual(self.transport.writes, 0)
 
@@ -276,7 +276,7 @@ class ConversationTests(unittest.TestCase):
             legacy.execute('INSERT INTO prompt_observations SELECT sequence,session_id,prompt_id,state,observed_at FROM prompt_v4')
             legacy.execute('DROP TABLE prompt_v4')
             legacy.execute('PRAGMA user_version=3')
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.conversation = Conversation(self.records)
         self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0], 7)
         observation = self.conversation.status(QUEEN)
@@ -284,7 +284,7 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(self.records.get_operation(operation['operation_id']), operation)
         self.assertEqual(self.conversation.observe(QUEEN, 'legacy', 'cancel'), observation)
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'fresh', 'open')
-        with CourtRecords(self.path) as again:
+        with RoyaltyRecords(self.path) as again:
             self.assertEqual(Conversation(again).status(QUEEN), observation)
 
     def test_v4_missing_reason_column_is_rejected_without_partial_repair(self):
@@ -295,7 +295,7 @@ class ConversationTests(unittest.TestCase):
                 sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
                 prompt_id TEXT NOT NULL, state TEXT NOT NULL, observed_at TEXT NOT NULL)""")
             broken.execute('PRAGMA user_version=4')
-        with self.assertRaises(RecordError): CourtRecords(self.path)
+        with self.assertRaises(RecordError): RoyaltyRecords(self.path)
         with sqlite3.connect(self.path) as after:
             self.assertNotIn('reason', {row[1] for row in after.execute('PRAGMA table_info(prompt_observations)')})
             self.assertEqual(after.execute('PRAGMA user_version').fetchone()[0], 4)
@@ -305,7 +305,7 @@ class ConversationTests(unittest.TestCase):
         with sqlite3.connect(self.path) as broken:
             broken.execute('DROP TABLE prompt_observations')
             broken.execute('PRAGMA user_version=4')
-        with self.assertRaises(RecordError): CourtRecords(self.path)
+        with self.assertRaises(RecordError): RoyaltyRecords(self.path)
         with sqlite3.connect(self.path) as after:
             self.assertIsNone(after.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='prompt_observations'").fetchone())
@@ -323,7 +323,7 @@ class ConversationTests(unittest.TestCase):
         self.closed()
         operation = self.prepare()
         self.transport.before = lambda: self.conversation.observe(QUEEN, 'racing-box', 'open')
-        with self.assertRaises(Conflict): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(Conflict): self.royalty.deliver(operation['operation_id'])
         self.assertEqual(self.transport.writes, 0)
 
     def test_inflight_or_unknown_delivery_blocks_new_prompt_until_reconciled(self):
@@ -333,7 +333,7 @@ class ConversationTests(unittest.TestCase):
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'racing-box', 'open')
         self.records.set_operation_state(operation['operation_id'], 'unknown', expected_state='in_flight')
         with self.assertRaises(Conflict): self.conversation.observe(QUEEN, 'racing-box', 'open')
-        self.court.deliver(operation['operation_id'])
+        self.royalty.deliver(operation['operation_id'])
         self.conversation.observe(QUEEN, 'racing-box', 'open')
         self.assertEqual(self.transport.writes, 0)
 
@@ -341,12 +341,12 @@ class ConversationTests(unittest.TestCase):
         self.closed()
         self.transport.uncertain = True
         operation = self.prepare()
-        self.court.deliver(operation['operation_id'])
+        self.royalty.deliver(operation['operation_id'])
         self.conversation.observe(QUEEN, 'box', 'unknown')
         from monarchy.preferences import Preferences
-        Preferences(self.records).override('court.paused', True, owner_message='pause-reference')
+        Preferences(self.records).override('royalty.paused', True, owner_message='pause-reference')
         self.transport.uncertain = False
-        self.assertEqual(self.court.deliver(operation['operation_id'])['state'], 'confirmed')
+        self.assertEqual(self.royalty.deliver(operation['operation_id'])['state'], 'confirmed')
         self.assertEqual(self.transport.writes, 1)
 
     def test_forward_route_must_match_registered_queen_and_secretary(self):
@@ -368,7 +368,7 @@ class ConversationTests(unittest.TestCase):
         from monarchy.preferences import Preferences
         Preferences(self.records).override('voice.forbidden_characters', ['x'], owner_message='tighten-prose')
         self.closed()
-        with self.assertRaises(RecordError): self.court.deliver(operation['operation_id'])
+        with self.assertRaises(RecordError): self.royalty.deliver(operation['operation_id'])
 
     def test_report_summary_caps_allow_full_evidence_separately(self):
         config = resolve()

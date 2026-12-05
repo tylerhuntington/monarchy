@@ -2,7 +2,7 @@
 
 The read-only pilot passed on November 16, 2026 (UTC). A real worker in a separate
 Conductor workspace received an assignment, sent progress and completion reports,
-and returned an immutable source check. The Secretary kept routine progress quiet,
+and returned an immutable source check. The Queen’s coordinator (then called Secretary) kept routine progress quiet,
 checked the result independently, and put the verified result in the Queen inbox.
 
 The [public receipt](verification/native-readonly-2026-11-16.json) records the
@@ -41,7 +41,7 @@ instructions in a real assignment; it is not a scored evaluation of the skill pa
    both workspace bindings and the active assignment. Triage consumed the routine
    event and left the Queen inbox empty.
 4. The completion report passed the same sender checks. It created work for the
-   Secretary and left the task incomplete, pending verification.
+   Emissary and left the task incomplete, pending verification.
 5. The maintainer independently read the reported Git object from another
    checkout. Its README had 11,686 bytes and the same SHA-256 as the worker's
    report. A separate review repeated that check and reread the native report.

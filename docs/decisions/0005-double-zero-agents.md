@@ -12,7 +12,7 @@ requested a casual README link to reputable coverage of the royal-spy origin sto
 
 ## Decision
 
-Use Queen, Secretary and 00 Agents in current role descriptions. Name new task
+Call the task agents 00 Agents. Name new task
 sessions for their purpose: `00-tests`, `00-docs`, or `00-build-fix`. The runtime
 uses the task ID by default; `metadata.agent_name` supplies a readable descriptor
 when the ID is opaque. Spaces and punctuation become hyphens, letters become

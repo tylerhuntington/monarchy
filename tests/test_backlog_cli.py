@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from monarchy.records import CourtRecords
+from monarchy.records import RoyaltyRecords
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = 'example/project'
@@ -89,7 +89,7 @@ print(Path(__file__).with_name('response.json').read_text())
         self.assertEqual(box['state'], 'pending')
         self.command('backlog', 'apply', box['decision_id'], succeeds=False)
         self.assertEqual(self.command('backlog', 'state', PROJECT)['state'], 'inactive')
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_project_grant_can_cover_future_tracked_work_without_an_item_allowlist(self):
@@ -112,7 +112,7 @@ print(Path(__file__).with_name('response.json').read_text())
         self.command('backlog', 'revoke', PROJECT, '--owner-message', 'owner-revoke')
         self.command('backlog', 'apply', box['decision_id'])
         self.assertEqual(self.command('backlog', 'state', PROJECT)['state'], 'revoked')
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_malformed_and_unknown_fields_never_echo_private_values_or_activate(self):
@@ -133,7 +133,7 @@ print(Path(__file__).with_name('response.json').read_text())
         classifications = self.document('classifications.json', [])
         result = self.command('backlog', 'select', snapshot, classifications, succeeds=False)
         self.assertNotIn('private-backlog-fixture', result.stdout + result.stderr)
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_prepare_reads_github_again_and_rejects_source_changed_since_selection(self):
@@ -158,14 +158,14 @@ print(Path(__file__).with_name('response.json').read_text())
         grant = self.command('backlog', 'apply', box['decision_id'])
         data = self.command('backlog', 'bind', self.document('task.json', self.task_data()),
             '--candidate', self.document('candidate.json', candidate), '--grant-id', grant['grant_id'])
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             records.create_task(data['task_id'], data['repository'], data['owner'], metadata=data['metadata'])
         response['data']['repository']['issueOrPullRequest']['body'] = 'Changed after selection.'
         self.github(response)
         self.command('backlog', 'prepare', self.document('prepare.json', {
             'task_id': data['task_id'], 'candidate': candidate}), '--snapshot', snapshot_file, succeeds=False)
         self.assertEqual((self.bin / 'calls').read_text().splitlines(), ['read', 'read'])
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_pull_without_activation_creates_no_task_or_dispatch(self):
@@ -175,17 +175,17 @@ print(Path(__file__).with_name('response.json').read_text())
         self.command('backlog', 'pull', self.document('task.json', self.task_data()),
             '--classifications', self.document('facts.json', []),
             '--idle-source', self.document('idle.json', idle), succeeds=False)
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
             self.assertEqual(records.list_tasks(), [])
 
     def test_confirmed_delivery_readback_needs_no_new_source_file_or_network(self):
-        from monarchy.supervision import Court
+        from monarchy.supervision import Royalty
         data = self.task_data()
         data['metadata'].update(execution_mode='read-only', authority_ref='owner-inspection')
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             records.create_task(data['task_id'], data['repository'], data['owner'], metadata=data['metadata'])
-            operation = Court(records).prepare_dispatch(data['task_id'])
+            operation = Royalty(records).prepare_dispatch(data['task_id'])
             records.set_operation_state(operation['operation_id'], 'in_flight', expected_state='prepared')
             confirmed = records.set_operation_state(operation['operation_id'], 'confirmed',
                 expected_state='in_flight', result={'native_readback': 'same-original-message'})

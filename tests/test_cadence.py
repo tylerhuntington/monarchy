@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from monarchy.records import CourtRecords, Conflict, RecordError, StaleGeneration
+from monarchy.records import RoyaltyRecords, Conflict, RecordError, StaleGeneration
 from monarchy.cadence import Cadence
 
 NOW = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
@@ -21,7 +21,7 @@ class CadenceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'royalty.db'
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.addCleanup(self.records.close)
         with patch('monarchy.records._now', return_value=NOW.isoformat()):
             self.records.create_task('task', 'example/project', WORKER, metadata={
@@ -67,7 +67,7 @@ class CadenceTests(unittest.TestCase):
     def test_observation_replay_survives_restart_and_never_relabels_unknown(self):
         observation = self.observe(status='unknown')
         self.assertEqual(observation['payload']['native_status'], 'unknown')
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             retry = Cadence(other).observe('task', 'native-read-1', generation=1,
                 observed_at=NOW.isoformat(), native_status='unknown')
             self.assertEqual(retry, observation)
@@ -86,7 +86,7 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual({row['kind'] for row in rows}, {'sweep', 'status'})
         self.assertTrue(all(row['recipient'] == 'secretary' for row in rows))
         self.assertEqual(len(self.cadence.due(now=now, limit=1)), 1)
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             self.assertEqual(Cadence(other).due(now=now), rows)
         self.assertEqual({r['check_id'] for r in self.cadence.due(
             now=(NOW + timedelta(days=20)).isoformat()) if r['kind'] in {'sweep','status'}},
@@ -100,7 +100,7 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual(notice['state'], 'prepared')
         self.assertEqual(self.cadence.get(checks[0]['check_id'])['state'], 'pending')
         self.assertEqual(self.cadence.get(checks[0]['check_id'])['notification_intents'][0]['notification_id'],'notice-1')
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             cadence = Cadence(other)
             self.assertEqual(cadence.get_notice('notice-1'), notice)
             self.assertEqual([r['check_id'] for r in cadence.unnotified(checks, SECRETARY)],
@@ -109,7 +109,7 @@ class CadenceTests(unittest.TestCase):
                 cadence.prepare_notice([checks[0]['check_id']], 'notice-2',
                     secretary_session=SECRETARY, created_at=now)
         from monarchy.preferences import Preferences
-        Preferences(self.records).override('court.paused', True, owner_message='pause-source')
+        Preferences(self.records).override('royalty.paused', True, owner_message='pause-source')
         with self.assertRaises(Conflict):
             self.cadence.prepare_notice([checks[1]['check_id']], 'notice-3',
                 secretary_session=SECRETARY, created_at=now)
@@ -210,19 +210,19 @@ class CadenceTests(unittest.TestCase):
         before = self.cadence.due(now=(NOW+timedelta(minutes=30)).isoformat())
         self.pin()
         rows = self.cadence.due(now=(NOW+timedelta(days=365)).isoformat())
-        self.assertTrue(all(not (r['task_id'] or '').startswith('court.') for r in rows))
+        self.assertTrue(all(not (r['task_id'] or '').startswith('royalty.') for r in rows))
         self.assertIn('configuration-changed', self.cadence.get(before[0]['check_id'])['held_reasons'])
 
     def test_away_keeps_pinned_secretary_checks_available_but_pause_holds(self):
         prefs = self.pin()
         self.bind_task(prefs)
         now = (NOW+timedelta(minutes=30)).isoformat()
-        prefs.override('court.away',True,owner_message='away-source')
+        prefs.override('royalty.away',True,owner_message='away-source')
         self.assertIn('owner-away',self.cadence.digest('example/project',now=now)['held_reasons'])
         check = next(r for r in self.cadence.due(now=now) if r['kind']=='sweep')
         self.assertEqual(check['held_reasons'],[])
         self.cadence.prepare_notice([check['check_id']],'away-notice',secretary_session=SECRETARY,created_at=now)
-        prefs.override('court.paused',True,owner_message='pause-source')
+        prefs.override('royalty.paused',True,owner_message='pause-source')
         self.assertIn('royalty-paused',self.cadence.get(check['check_id'],now=now)['held_reasons'])
 
     def test_census_is_explicit_and_stale_never_becomes_idle(self):
@@ -261,7 +261,7 @@ class CadenceTests(unittest.TestCase):
         self.assertTrue(any(r['recipient']=='secretary' and not r['held_reasons'] for r in rows))
         morning=next(r for r in owner if r['kind']=='digest')
         self.assertEqual(morning['due_at'],'2026-01-02T14:57:00+00:00')
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             self.assertEqual([r['check_id'] for r in Cadence(other).due(now=at)],
                              [r['check_id'] for r in rows])
         after=self.cadence.due(now='2026-01-03T04:00:00+00:00')
@@ -315,10 +315,10 @@ class CadenceTests(unittest.TestCase):
 
     def test_global_decision_without_registered_route_is_visible_and_held(self):
         path=Path(self.temp.name)/'unrouted.db'
-        with CourtRecords(path) as records:
-            records.create_task('court.control','monarchy/court','queen')
+        with RoyaltyRecords(path) as records:
+            records.create_task('royalty.control','monarchy/royalty','queen')
             with patch('monarchy.records._now',return_value=NOW.isoformat()):
-                records.open_decision('global-box','court.control',{'generation':1,'question':'Confirm the control?'})
+                records.open_decision('global-box','royalty.control',{'generation':1,'question':'Confirm the control?'})
             rows=Cadence(records).due(now=NOW.isoformat())
             self.assertEqual(len(rows),1)
             self.assertEqual(rows[0]['kind'],'reminder')
@@ -331,13 +331,13 @@ class CadenceTests(unittest.TestCase):
             for table in ('cadence_notice_checks','cadence_notices','checks','cadence_observations','cadence_census'):
                 db.execute('DROP TABLE '+table)
             db.execute('PRAGMA user_version=5')
-        with CourtRecords(self.path) as upgraded:
+        with RoyaltyRecords(self.path) as upgraded:
             self.assertEqual(upgraded.get_task('task'),task)
             self.assertEqual(upgraded._connection.execute('PRAGMA user_version').fetchone()[0],7)
         with sqlite3.connect(self.path) as db:
             db.execute('ALTER TABLE checks DROP COLUMN config_digest')
         with self.assertRaises(RecordError):
-            CourtRecords(self.path)
+            RoyaltyRecords(self.path)
 
     def test_releasing_days_of_owner_hold_keeps_only_current_calendar_occurrences_ready(self):
         from monarchy.conversation import Conversation
@@ -391,7 +391,7 @@ class CadenceTests(unittest.TestCase):
             self.records.set_operation_state(first['operation_id'],'unknown',expected_state='in_flight',result={'uncertain':True})
             with self.assertRaises(Conflict):
                 self.records.set_operation_state(second['operation_id'],'in_flight',expected_state='prepared')
-        prefs.override('court.paused',True,owner_message='later-pause')
+        prefs.override('royalty.paused',True,owner_message='later-pause')
         self.records.set_operation_state(first['operation_id'],'confirmed',expected_state='unknown',result={'readback':'matched'})
 
     def test_digest_cannot_use_roster_created_after_its_source_outcome(self):
@@ -445,7 +445,7 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual(len(day_two),1)
         self.assertEqual(day_two[0]['due_at'],'2026-03-08T13:57:00+00:00')
         self.assertNotEqual(day_one['check_id'],day_two[0]['check_id'])
-        with CourtRecords(self.path) as other:
+        with RoyaltyRecords(self.path) as other:
             repeated=Cadence(other).due(now='2026-03-08T20:00:00+00:00')
             self.assertEqual([r['check_id'] for r in repeated if r['kind']=='digest' and
                 r['payload']['local_date']=='2026-03-08'],[day_two[0]['check_id']])
@@ -453,8 +453,8 @@ class CadenceTests(unittest.TestCase):
     def test_global_reminder_identity_survives_new_representative_project(self):
         task=self.bind_task(self.pin())
         with patch('monarchy.records._now',return_value=NOW.isoformat()):
-            self.records.create_task('court.control','monarchy/court','queen')
-            self.records.open_decision('global-box','court.control',{'generation':1,'question':'Confirm the control?'})
+            self.records.create_task('royalty.control','monarchy/royalty','queen')
+            self.records.open_decision('global-box','royalty.control',{'generation':1,'question':'Confirm the control?'})
         at='2026-01-02T16:00:00+00:00'
         first=next(r for r in self.cadence.due(now=at) if r['kind']=='reminder')
         with patch('monarchy.records._now',return_value=NOW.isoformat()):

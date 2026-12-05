@@ -41,7 +41,7 @@ Implement strict dotted-key config, allowed homes, replace/min/union resolution,
 
 ### P2: Enforce the conversation contract
 
-Journal capped Secretary forwards, enforce known-open prompt holds and the abandonment limit, add opt-in prompt hooks and printed settings, record allowlisted owner verb overrides and optional box lint.
+Journal capped Emissary forwards, enforce known-open prompt holds and the abandonment limit, add opt-in prompt hooks and printed settings, record allowlisted owner verb overrides and optional box lint.
 
 - [ ] Unknown prompt state holds indefinitely.
 - [ ] A known-open prompt uses the configured abandonment limit.

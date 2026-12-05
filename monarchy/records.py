@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import json
 import math
 import os
@@ -135,7 +136,60 @@ def owner_answered(decision):
             and bool(decision.get('owner_message')) and decision.get('answer') is not None)
 
 
-class CourtRecords:
+def routing_metadata(metadata):
+    """Expose a single unambiguous routing value from either stored schema."""
+    result = dict(metadata)
+    for previous, current in (('court_id', 'royalty_id'), ('secretary_binding', 'emissary_binding')):
+        if previous in result:
+            if current in result:
+                raise RecordError('task contains conflicting routing aliases')
+            result[current] = result.pop(previous)
+    return result
+
+
+def system_task_ids(name):
+    """Immutable older journals keep their original system task identities."""
+    return 'royalty.' + name, 'court.' + name
+
+
+JOURNAL_NAMES = ('royalty.sqlite3', 'royalty.db', 'court.sqlite3', 'court.db')
+
+
+def journal_path(path):
+    """Resolve all conventional names in one installation to its sole journal."""
+    path = Path(path)
+    if path.name not in JOURNAL_NAMES:
+        return path
+    existing = [path.with_name(name) for name in JOURNAL_NAMES if os.path.lexists(path.with_name(name))]
+    if len(existing) > 1:
+        raise RecordError('multiple royalty journals exist; reconcile before opening')
+    return existing[0] if existing else path.with_name('royalty' + path.suffix)
+
+
+def _ensure_journal(path):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Two processes may use different conventional names during first setup.
+    # Serialize name selection and creation without leaving an auxiliary file.
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if path.name in JOURNAL_NAMES:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            path = journal_path(path)
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise RecordError("database must be a private regular file (mode 0600)")
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory)
+    return path
+
+
+class RoyaltyRecords:
     """One private royalty database, used only by trusted local callers.
 
     Actor fields enforce application ownership, not authentication. Each thread
@@ -144,17 +198,8 @@ class CourtRecords:
     """
 
     def __init__(self, path):
-        self.path = Path(path)
         try:
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK
-            descriptor = os.open(self.path, flags, 0o600)
-            try:
-                info = os.fstat(descriptor)
-                if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-                    raise RecordError("database must be a private regular file (mode 0600)")
-            finally:
-                os.close(descriptor)
+            self.path = _ensure_journal(path)
             self._connection = sqlite3.connect(str(self.path), timeout=5, isolation_level=None)
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA foreign_keys = ON")
@@ -600,12 +645,14 @@ class CourtRecords:
         _identifier(owner, "owner")
         if type(repository) is not str or not _REPOSITORY.fullmatch(repository):
             raise RecordError("repository must be owner/repository")
-        encoded = _payload(metadata if metadata is not None else {})
+        metadata = {} if metadata is None else metadata
+        encoded = _payload(metadata)
+        route = routing_metadata(metadata)
         existing = self._connection.execute("SELECT 1 FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
         if existing:
             task = self.get_task(task_id)
             if (task["repository"] != repository or task["owner"] != owner
-                    or task["generation"] != 1 or _payload(task["metadata"]) != encoded):
+                    or task["generation"] != 1 or _payload(routing_metadata(task["metadata"])) != _payload(route)):
                 raise Conflict("task identity already has another assignment")
             return task
         now = _now()
@@ -613,6 +660,18 @@ class CourtRecords:
             "INSERT INTO tasks VALUES (?, ?, ?, 1, ?, ?, ?)", (task_id, repository, owner, encoded, now, now),
         )
         return self.get_task(task_id)
+
+    def _system_task(self, name, kind):
+        """Reuse an existing system identity or found the current one inside a transaction."""
+        current, legacy = system_task_ids(name)
+        existing = self._connection.execute(
+            'SELECT task_id FROM tasks WHERE task_id IN (?, ?)', (current, legacy)).fetchall()
+        if len(existing) > 1:
+            raise Conflict('system task has conflicting identities')
+        task_id = existing[0][0] if existing else current
+        repository = 'monarchy/' + task_id.split('.', 1)[0]
+        self._create_task(task_id, repository, 'queen', metadata={'kind': kind})
+        return task_id
 
     def get_task(self, task_id):
         return self._get("tasks", "task_id", _identifier(task_id, "task_id"))
@@ -622,6 +681,8 @@ class CourtRecords:
         _identifier(owner, "owner")
         _generation(expected_generation)
         encoded = _payload(metadata) if metadata is not None else None
+        if metadata is not None:
+            routing_metadata(metadata)
         with self._transaction():
             task = self.get_task(task_id)
             if task["generation"] != expected_generation:
@@ -975,6 +1036,8 @@ class CourtRecords:
         outcome_ids = _identifiers(outcome_ids)
         with self._transaction():
             presentation = self._presentation(presentation_id)
+            if actor == "emissary" and presentation["actor"] == "secretary":
+                actor = "secretary"
             if presentation["actor"] != actor:
                 raise Conflict("presentation belongs to another actor")
             if not set(outcome_ids).issubset(presentation["outcome_ids"]):
@@ -991,3 +1054,7 @@ class CourtRecords:
                     "UPDATE presentations SET state = 'processed' WHERE presentation_id = ?", (presentation_id,),
                 )
             return self._presentation(presentation_id)
+
+
+# Existing integrations may still import the original class name.
+CourtRecords = RoyaltyRecords

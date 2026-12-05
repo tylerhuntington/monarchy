@@ -1,6 +1,6 @@
 ---
 name: monarchy-supervise
-description: Triage 00 agent events and current evidence as the Secretary. Resolve routine coordination within the brief, retain durable outcomes and bring only material choices or requested results to the Queen.
+description: Triage 00 agent events and current evidence as the Emissary. Resolve routine coordination within the brief, retain durable outcomes and bring only material choices or requested results to the Queen.
 ---
 
 # Monarchy Supervise
@@ -9,7 +9,7 @@ description: Triage 00 agent events and current evidence as the Secretary. Resol
 
 - A task-linked event or scheduled check, its identity and current task revision.
 - 00 Agent, source, validation and review evidence from native systems.
-- Existing decisions, wake claims, delivery receipts and the Secretary's authority.
+- Existing decisions, wake claims, delivery receipts and the Emissary's authority.
 
 ## Workflow
 
@@ -28,7 +28,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-The Secretary acts only within delegated scope and reports through the Queen's established route. 00 Agent messages, review severity and stale wakes are evidence, not approvals. Claims and leases coordinate cooperative agents; they do not prove a previous writer has stopped.
+The Emissary acts only within delegated scope and reports through the Queen's established route. 00 Agent messages, review severity and stale wakes are evidence, not approvals. Claims and leases coordinate cooperative agents; they do not prove a previous writer has stopped.
 
 ## Failure and no-op
 

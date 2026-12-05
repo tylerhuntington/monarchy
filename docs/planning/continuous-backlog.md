@@ -18,7 +18,7 @@ dispatch contracts separately from this wider operating model.
 | --- | --- |
 | Owner | Sets priorities, grants authority and decides reserved questions, including judgment of visible changes. Production approval remains separate. |
 | Queen | Keeps one owner conversation, presents ready decisions with evidence and records answers. Uses delegated internal-PR approval only within a current grant. |
-| Secretary | Maintains ownership, selects authorized work, briefs builders, arranges independent review, retains the sign-off queue and follows the project's delivery gates. |
+| Emissary | Maintains ownership, selects authorized work, briefs builders, arranges independent review, retains the sign-off queue and follows the project's delivery gates. |
 | Builders | 00 Agents with one tracked assignment and one current writer per branch. Prepare code, checks and evidence through the brief's endpoint. |
 | Reviewers | Independent 00 Agents that review the exact source and inspect the evidence, including the real-route gallery and walkthrough for visible changes. |
 
@@ -83,7 +83,7 @@ The sign-off procedure is:
 1. The builder prepares the source, checks and evidence.
 2. An independent reviewer examines the exact revision and resolves findings
    through changes and fresh review.
-3. The Secretary records readiness, priority, full head and evidence digest.
+3. The Emissary records readiness, priority, full head and evidence digest.
 4. The Queen evaluates a current grant for the candidate category, retaining
    the internal-approval checks and visible-evidence requirements where applicable.
    Candidates without an applicable grant receive one owner box per PR, in

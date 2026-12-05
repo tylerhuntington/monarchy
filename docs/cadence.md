@@ -2,7 +2,7 @@
 
 Cadence records what needs another check and the evidence that settles it.
 It does not keep a model running, send a steer, enable backlog work or grant an
-external action. A Secretary or explicitly enabled supported hook must run each
+external action. An Emissary or explicitly enabled supported hook must run each
 bounded pass. Keep the database, roster and evidence in private storage.
 
 ## Due checks and receipts
@@ -74,13 +74,13 @@ ISO 8601 timezone offset; commands that accept an omitted current time use the
 actual current UTC time.
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db cadence observe /path/to/private/observation.json
-python3 -m monarchy --state /path/to/private/court.db cadence expect /path/to/private/expectation.json
-python3 -m monarchy --state /path/to/private/court.db due --project example/project --limit 100 --offset 0
-python3 -m monarchy --state /path/to/private/court.db cadence get CHECK_ID
-python3 -m monarchy --state /path/to/private/court.db cadence complete CHECK_ID /path/to/private/receipt.json --receipt-id RECEIPT_ID
-python3 -m monarchy --state /path/to/private/court.db cadence census /path/to/private/census.json
-python3 -m monarchy --state /path/to/private/court.db cadence digest example/project
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence observe /path/to/private/observation.json
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence expect /path/to/private/expectation.json
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 due --project example/project --limit 100 --offset 0
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence get CHECK_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence complete CHECK_ID /path/to/private/receipt.json --receipt-id RECEIPT_ID
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence census /path/to/private/census.json
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 cadence digest example/project
 ```
 
 Observation, expectation and census files contain the corresponding API fields.
@@ -107,7 +107,7 @@ calendar occurrences across restarts or the repeated clock hour.
 Owner-directed reminders and digests follow the Queen's
 [prompt policy](conversation.md) and the owner's away state. Unknown prompt state
 holds indefinitely; the existing known-open abandonment rule remains separate.
-These holds do not stop internal Secretary supervision. Pause,
+These holds do not stop internal Emissary supervision. Pause,
 Stop and configuration drift hold new actions. A held check remains visible;
 elapsed time or listing it is not an acknowledgment or permission to send.
 After any hold clears, recheck admission before preparing an external action.
@@ -134,7 +134,7 @@ status reports.
 
 ## Bounded wait and optional re-arm
 
-`monarchy.rearm.wait` accepts the records, project and current Secretary session,
+`monarchy.rearm.wait` accepts the records, project and current Emissary session,
 with a default 6600-second limit and 30-second polling interval. The hard wait
 limit is 7200 seconds and polling is bounded from 1 to 60 seconds. It performs one
 bounded wait. A timeout does not establish that supervision will continue.
@@ -143,19 +143,19 @@ bounded wait. A timeout does not establish that supervision will continue.
 secretary_session)` returns an opt-in Claude Stop/StopFailure configuration using
 `asyncRewake`; the CLI prints that dictionary as JSON. Neither installs the
 settings. The hook requires its explicit enable flag and a matching native
-Secretary session; it is not a Queen hook.
+Emissary session; it is not a Queen hook.
 Use only a host version that supports the documented hook contract.
 
 ```sh
-python3 -m monarchy --state /path/to/private/court.db wait --project example/project --secretary-session SECRETARY_SESSION --max-seconds 6600 --poll-seconds 30
-python3 -m monarchy rearm-settings --script /absolute/path/to/monarchy-rearm.py --state-path /path/to/private/court.db --project example/project --secretary-session SECRETARY_SESSION
+python3 -m monarchy --state /path/to/private/royalty.sqlite3 wait --project example/project --emissary-session EMISSARY_SESSION --max-seconds 6600 --poll-seconds 30
+python3 -m monarchy rearm-settings --script /absolute/path/to/monarchy-rearm.py --state-path /path/to/private/royalty.sqlite3 --project example/project --emissary-session EMISSARY_SESSION
 ```
 
 The settings command prints a snippet without opening the database. Inspect and
 explicitly install it through the host's normal configuration process only when
 authorized. Merely printing it activates nothing.
 
-A nonblocking lock permits one wait per journal and Secretary. The hook exits
+A nonblocking lock permits one wait per journal and Emissary. The hook exits
 without requesting a wake for a hold, timeout, error, foreign session or active
 subagent/Stop hook context. Exit 2 requests a host wake only for a freshly eligible
 prepared notice; safe errors disclose no private input.

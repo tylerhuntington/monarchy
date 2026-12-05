@@ -9,7 +9,7 @@ import re
 
 from .config import NEVER_DELEGABLE, resolve
 from .preferences import Preferences, accepted, admission_check, digest
-from .records import Conflict, RecordError, _REPOSITORY, _generation, _identifier, _now, _payload, owner_answered
+from .records import Conflict, RecordError, _REPOSITORY, _generation, _identifier, _now, _payload, owner_answered, system_task_ids
 
 
 PERMITTED_ACTIONS = {
@@ -58,7 +58,7 @@ def _policy(records, project, *, current=False):
         config, pin_id = view['config'], view['pin_id']
     else:
         config, pin_id = resolve(overrides=records.config_overrides(project)), None
-        if current and any(config[key]['value'] for key in ('court.paused', 'court.stopped')):
+        if current and any(config[key]['value'] for key in ('royalty.paused', 'royalty.stopped')):
             raise Conflict('royalty configuration is held')
     never = set(NEVER_DELEGABLE) | set(config['delegation.never']['value'])
     categories = set(TAXONOMY) | set(config['delegation.categories']['value'])
@@ -83,7 +83,7 @@ def _context(decision, project, policy):
     """Validate explicit action facts, not the meaning of the decision's prose."""
     payload = decision['payload']
     kind = payload.get('kind', '')
-    if (decision['task_id'].startswith('court.') or type(kind) is not str
+    if (decision['task_id'].startswith(('royalty.', 'court.')) or type(kind) is not str
             or kind.startswith(_OWNER_KINDS)):
         raise Conflict('this decision requires the owner route')
     context = payload.get('delegation')
@@ -174,7 +174,7 @@ def _checked_proposal(decision):
         expected = _proposal(proposal['project'], proposal['category'], proposal['state'],
                              proposal['request_owner_message'], proposal['precedents'],
                              proposal['checkpoint'], proposal['config_digest'])
-        if (decision['task_id'] != 'court.delegation' or decision['revision'] != 1
+        if (decision['task_id'] not in system_task_ids('delegation') or decision['revision'] != 1
                 or decision['decision_id'] != _proposal_id(proposal['request_owner_message'])
                 or _payload(proposal) != _payload(expected)):
             raise ValueError()
@@ -286,17 +286,10 @@ class Delegation:
             checkpoint = self._history(project, category)['checkpoint']
             proposal = _proposal(project, category, state, owner_message, frozen, checkpoint, policy['digest'])
             now = _now()
-            self.records._connection.execute(
-                'INSERT OR IGNORE INTO tasks(task_id,repository,owner,generation,metadata,created_at,updated_at) '
-                'VALUES(?,?,?,?,?,?,?)', ('court.delegation', 'monarchy/court', 'queen', 1,
-                    _payload({'kind': 'delegation-policy'}), now, now))
-            task = self.records.get_task('court.delegation')
-            if (task['repository'], task['owner'], task['generation'], task['metadata']) != (
-                    'monarchy/court', 'queen', 1, {'kind': 'delegation-policy'}):
-                raise Conflict('delegation task identity changed')
+            task_id = self.records._system_task('delegation', 'delegation-policy')
             self.records._connection.execute(
                 'INSERT INTO decisions(decision_id,revision,task_id,payload,state,created_at) VALUES(?,?,?,?,?,?)',
-                (decision_id, 1, 'court.delegation', _payload(proposal), 'pending', now))
+                (decision_id, 1, task_id, _payload(proposal), 'pending', now))
             return self.records.get_decision(decision_id)
 
     def apply(self, decision_id):

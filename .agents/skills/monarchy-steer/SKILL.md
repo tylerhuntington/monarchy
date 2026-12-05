@@ -28,7 +28,7 @@ Use the installed runtime's supported Python API or operator-controlled orchestr
 
 ## Authority
 
-The owner's instruction defines the change. The Queen or delegated Secretary may relay it within existing authority. A steer is not approval of unrelated actions, and an interrupted conversation is not proof an external command stopped.
+The owner's instruction defines the change. The Queen or delegated Emissary may relay it within existing authority. A steer is not approval of unrelated actions, and an interrupted conversation is not proof an external command stopped.
 
 ## Failure and no-op
 

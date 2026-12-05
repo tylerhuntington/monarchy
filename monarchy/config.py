@@ -122,10 +122,16 @@ KEYS = {
     'publish.brand_terms': _project([], merge='union'),
     'delegation.never': _project(list(NEVER_DELEGABLE), merge='union'),
     'delegation.categories': _project([], merge='union'),
-    'court.paused': _spec(False, 'restriction', home='overrides'),
-    'court.stopped': _spec(False, 'restriction', home='overrides'),
-    'court.away': _spec(False, 'restriction', home='overrides'),
+    'royalty.paused': _spec(False, 'restriction', home='overrides'),
+    'royalty.stopped': _spec(False, 'restriction', home='overrides'),
+    'royalty.away': _spec(False, 'restriction', home='overrides'),
 }
+
+
+def canonical_key(key):
+    """Accept restrictions recorded under their original names."""
+    return {'court.paused': 'royalty.paused', 'court.stopped': 'royalty.stopped',
+            'court.away': 'royalty.away'}.get(key, key)
 
 
 def _fail(key=None, reason='invalid configuration'):
@@ -263,6 +269,9 @@ def _validate(value, layer):
     for key, item in value.items():
         if key == '_why':
             continue
+        key = canonical_key(key)
+        if key in result:
+            _fail(reason='duplicate setting alias')
         if key not in KEYS:
             _fail(reason='unknown setting')
         if layer not in KEYS[key]['layers']:
@@ -283,11 +292,16 @@ def _validate(value, layer):
     why = value.get('_why', {})
     if type(why) is not dict:
         _fail(reason='_why must map configured settings to explanations')
+    normalized_why = {}
     for key, item in why.items():
+        key = canonical_key(key)
+        if key in normalized_why:
+            _fail(reason='duplicate _why setting alias')
+        normalized_why[key] = item
         if key not in result or not _text(item, 2000, multiline=True, nonempty=True):
             _fail(key, 'invalid _why explanation')
     if '_why' in value:
-        result['_why'] = copy.deepcopy(why)
+        result['_why'] = copy.deepcopy(normalized_why)
     if layer == 'owner':
         start = result.get('cadence.reminder_start', KEYS['cadence.reminder_start']['default'])
         end = result.get('cadence.reminder_end', KEYS['cadence.reminder_end']['default'])

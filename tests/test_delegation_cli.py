@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from monarchy.records import CourtRecords
+from monarchy.records import RoyaltyRecords
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +91,7 @@ class DelegationCliTests(unittest.TestCase):
                    'scope': {'workflow': 'required-checks'}, 'classification_complete': True}
         binding = {'session_id': '22222222-2222-4222-8222-222222222222',
                    'workspace_id': '11111111-1111-4111-8111-111111111111', 'repo': PROJECT}
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             records.create_task('task', PROJECT, binding['session_id'], metadata={'binding': binding})
             records.open_decision('precedent', 'task', {'generation': 1, 'delegation': context})
         approval = self.document('approve.json', {'accept': True})
@@ -105,7 +105,7 @@ class DelegationCliTests(unittest.TestCase):
         self.command('answer', box['decision_id'], selected, '--revision', str(box['revision']),
                      '--owner-message', 'owner-grant-answer')
         grant = self.command('delegation', 'apply', box['decision_id'])
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             records.open_decision('matching', 'task', {'generation': 1, 'delegation': {
                 **context, 'precedent': {'decision_id': 'precedent', 'revision': 1},
                 'new_risk': False, 'unresolved_flags': []}})
@@ -113,7 +113,7 @@ class DelegationCliTests(unittest.TestCase):
                                 '--grant-id', grant['grant_id'])
         self.assertEqual(answered['answered_by'], 'grant:' + grant['grant_id'])
         self.assertIsNone(answered['owner_message'])
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.get_decision('matching'), answered)
         relay = self.command('prepare-answer', 'matching')
         message = json.loads(relay['request']['text'])

@@ -78,8 +78,12 @@ elapsed time nor a completed model turn proves that a writer or its processes st
 
 <!-- rule:voice.plain-language -->
 Lead with the result and its consequence in plain language a newcomer can follow.
-Use a table for parallel workstreams. Keep routine owner updates within voice.max_lines;
-put hashes, build IDs and operational detail behind links.
+Give the Emissary the brief. The Emissary handles worker updates, retries,
+follow-ups and evidence. Bring the owner a concise checked outcome, a decision
+that needs their judgment, or a blocker the royalty cannot resolve. When the owner
+asks for status, summarize what is done, moving or blocked within voice.max_lines.
+Use a table for parallel workstreams. Keep hashes, build IDs and operational detail
+behind links to the supporting evidence.
 
 <!-- rule:voice.timestamp-and-characters -->
 Render timestamps in the confirmed voice.zone with an ISO 8601 offset. Never convert

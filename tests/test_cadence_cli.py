@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from monarchy.preferences import Preferences
-from monarchy.records import CourtRecords
+from monarchy.records import RoyaltyRecords
 from test_approval import source
 
 
@@ -40,7 +40,7 @@ class CadenceCliTests(unittest.TestCase):
         return str(path)
 
     def task(self):
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             prefs = Preferences(records)
             owner = source({'voice.zone': 'UTC'}, 'owner')
             project = source({'project.repository': PROJECT}, 'project')
@@ -83,7 +83,7 @@ class CadenceCliTests(unittest.TestCase):
         changed = self.document('changed.json', dict(observed, native_status='idle'))
         self.command('cadence', 'observe', changed, succeeds=False)
         self.assertEqual(self.command('cadence', 'observe', file), first)
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_malformed_observation_does_not_echo_private_input(self):
@@ -99,7 +99,7 @@ class CadenceCliTests(unittest.TestCase):
         result = self.command('wait', '--project', PROJECT, '--secretary-session', SECRETARY,
                               '--max-seconds', '7201', succeeds=False)
         self.assertNotIn('Traceback', result.stderr)
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_due_repeats_keep_pending_check_ids_without_completing_or_sending(self):
@@ -121,12 +121,12 @@ class CadenceCliTests(unittest.TestCase):
             stored = self.command('cadence', 'get', check['check_id'])
             self.assertEqual(stored['state'], 'pending')
             self.assertIsNone(stored['receipt_id'])
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             self.assertEqual(records.list_operations(), [])
 
     def test_report_expectation_requires_an_exact_retained_completion_receipt(self):
         self.task()
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             source = records.record_event('expectation-source', 'task', 1, WORKER, 'progress',
                                            {'summary': 'A further report is expected.'})
         request = self.document('expect.json', {
@@ -138,7 +138,7 @@ class CadenceCliTests(unittest.TestCase):
         self.command('cadence', 'complete', check['check_id'], receipt,
                      '--receipt-id', 'report-receipt', succeeds=False)
         self.assertEqual(self.command('cadence', 'get', check['check_id'])['state'], 'pending')
-        with CourtRecords(self.state) as records:
+        with RoyaltyRecords(self.state) as records:
             records.record_event('received-report', 'task', 1, WORKER, 'progress',
                                   {'summary': 'The requested report arrived.'})
         completed_at = datetime.now(timezone.utc).isoformat()

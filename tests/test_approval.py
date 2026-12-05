@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from monarchy.approval import validate_internal_approval
 from monarchy.preferences import Preferences, digest
-from monarchy.records import CourtRecords, Conflict, RecordError
-from monarchy.supervision import Court
+from monarchy.records import RoyaltyRecords, Conflict, RecordError
+from monarchy.supervision import Royalty
 
 
 HEAD = 'a' * 40
@@ -29,9 +29,9 @@ class ApprovalTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / 'royalty.db'
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.prefs = Preferences(self.records)
-        self.court = Court(self.records)
+        self.royalty = Royalty(self.records)
         owner = source({'voice.zone': 'UTC'}, 'owner')
         project = source({'project.repository': REPOSITORY, 'project.required_checks': ['lint', 'unit']}, 'project')
         for box in self.prefs.founding(owner, project):
@@ -44,12 +44,12 @@ class ApprovalTests(unittest.TestCase):
         self.records.create_task(data['task_id'], data['repository'], data['owner'], metadata=data['metadata'])
         self.records.record_event('completion', 'task', 1, 'builder', 'completed',
                                   {'summary': 'Prepared for independent review.', 'source_revision': HEAD})
-        self.court.tick('task')
+        self.royalty.tick('task')
         self.evidence = {'repository': REPOSITORY, 'candidate_id': 'pr-17', 'source_revision': HEAD,
                          'findings': [], 'checks': [
                              {'name': name, 'repository': REPOSITORY, 'source_revision': HEAD,
                               'status': 'completed', 'conclusion': 'success'} for name in ('lint', 'unit')]}
-        self.outcome = self.court.verify('task', source_revision=HEAD, observed_revision=HEAD,
+        self.outcome = self.royalty.verify('task', source_revision=HEAD, observed_revision=HEAD,
                                          reviewer='independent-reviewer', evidence=self.evidence)
         self.review_payload = copy.deepcopy(self.outcome['payload'])
         self.candidate = {'candidate_id': 'pr-17', 'repository': REPOSITORY, 'source_revision': HEAD,
@@ -142,7 +142,7 @@ class ApprovalTests(unittest.TestCase):
         self.records.record_event('late-failure', 'task', 1, 'builder', 'failed',
                                   {'summary': 'A later failure needs triage.'})
         with self.assertRaises(Conflict): self.validate()
-        self.court.tick('task')
+        self.royalty.tick('task')
         with self.assertRaises(Conflict): self.validate()
 
     def test_malformed_decision_context_and_boolean_generation_are_rejected_safely(self):
@@ -216,7 +216,7 @@ class ApprovalTests(unittest.TestCase):
         with self.assertRaises(Conflict): self.validate()
 
     def test_pause_holds_existing_internal_approval_evidence(self):
-        self.prefs.override('court.paused', True, owner_message='pause-before-approval')
+        self.prefs.override('royalty.paused', True, owner_message='pause-before-approval')
         with self.assertRaises(Conflict): self.validate()
 
     def test_configuration_change_requires_a_fresh_task_binding(self):
@@ -248,7 +248,7 @@ class ApprovalTests(unittest.TestCase):
     def test_record_reopen_reproduces_binding_without_sources_or_network(self):
         expected = self.validate()
         self.records.close()
-        self.records = CourtRecords(self.path)
+        self.records = RoyaltyRecords(self.path)
         self.assertEqual(self.validate(), expected)
 
     def test_history_scan_holds_instead_of_silently_skipping_records(self):
@@ -258,7 +258,7 @@ class ApprovalTests(unittest.TestCase):
             with self.assertRaises(RecordError): self.validate()
 
     def test_unconfigured_project_checks_cannot_be_treated_as_all_green(self):
-        with CourtRecords(Path(self.tmp.name) / 'no-checks.db') as records:
+        with RoyaltyRecords(Path(self.tmp.name) / 'no-checks.db') as records:
             prefs = Preferences(records)
             owner = source({'voice.zone': 'UTC'}, 'owner')
             project = source({'project.repository': REPOSITORY}, 'project')
@@ -270,9 +270,9 @@ class ApprovalTests(unittest.TestCase):
             records.create_task('task', REPOSITORY, 'builder', metadata=task['metadata'])
             records.record_event('completion', 'task', 1, 'builder', 'completed',
                                  {'summary': 'Ready for review.', 'source_revision': HEAD})
-            court = Court(records)
-            court.tick('task')
-            outcome = court.verify('task', source_revision=HEAD, observed_revision=HEAD,
+            royalty = Royalty(records)
+            royalty.tick('task')
+            outcome = royalty.verify('task', source_revision=HEAD, observed_revision=HEAD,
                                    reviewer='independent-reviewer', evidence=self.evidence)
             self.assertEqual(outcome['outcome_id'], self.candidate['outcome_id'])
             decision = records.open_decision('approve-internal', 'task', self.decision['payload'])

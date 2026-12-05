@@ -7,7 +7,7 @@ Pacific date: 2026-11-15
 
 The owner requested implementation of the researched First Mate adoption plan,
 with rigorous GitHub tracking in Monarchy. Build a full orchestration toolkit
-around the Queen, Secretary, and Workers, beginning with the event-to-decision
+around the Queen, her coordinator, and Workers, beginning with the event-to-decision
 loop and the core skill pack. Track work in epic #1 and its native sub-issues.
 
 ## Implementation choices

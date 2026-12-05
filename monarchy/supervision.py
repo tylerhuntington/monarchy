@@ -1,10 +1,10 @@
-"""One explicit Secretary pass over durable royalty records. No background loop."""
+"""One explicit Emissary pass over durable royalty records. No background loop."""
 import hashlib
 import json
 import re
 import uuid
 
-from .records import Conflict, RecordError, StaleGeneration
+from .records import Conflict, RecordError, StaleGeneration, routing_metadata
 from .conductor import prepare_message, prepare_session
 
 
@@ -34,13 +34,14 @@ def _revision(value):
     return value
 
 
-class Court:
+class Royalty:
     def __init__(self, records, transport=None):
         self.records = records
         self.transport = transport
 
     def tick(self, task_id, *, actor='secretary', limit=100):
         """Persist each disposition before consuming its exact claimed event."""
+        actor = 'secretary' if actor == 'emissary' else actor
         claim = self.records.claim_events(actor, task_id, limit=limit)
         if claim is None:
             return {'task_id': task_id, 'consumed': 0}
@@ -80,12 +81,12 @@ class Court:
         if self.transport is None:
             raise RecordError('a native transport is required')
         task = self.records.get_task(task_id)
-        meta = task['metadata']
+        meta = routing_metadata(task['metadata'])
         binding = meta['binding']
-        member = {**binding, 'court_id': meta['court_id'], 'task_id': task_id,
+        member = {**binding, 'royalty_id': meta['royalty_id'], 'task_id': task_id,
                   'attempt_id': str(task['generation']), 'role': 'worker'}
-        result = self.transport.accept_report(native_event_id, meta['court_id'],
-                                               meta['secretary_binding'], {task['owner']: member})
+        result = self.transport.accept_report(native_event_id, meta['royalty_id'],
+                                               meta['emissary_binding'], {task['owner']: member})
         envelope = result['envelope']
         report = envelope['report']
         from .conversation import effective_config, lint_text
@@ -96,7 +97,7 @@ class Court:
 
     def inbox(self, *, actor='queen', limit=100):
         # Presentation is not processing. Reopening shows the same pending batch.
-        return self.records.present_outcomes(actor, limit=limit)
+        return self.records.present_outcomes('secretary' if actor == 'emissary' else actor, limit=limit)
 
     @staticmethod
     def notification_policy(prompt_state):
@@ -326,3 +327,7 @@ class Court:
                    'source_revision': source_revision, 'reviewer': reviewer, 'evidence': evidence}
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         return self.records.record_outcome(identity('verification', task_id + ':' + digest), task_id, payload)
+
+
+# Existing integrations may still import the original coordinator name.
+Court = Royalty

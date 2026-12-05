@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-from .records import CourtRecords, RecordError, _payload
+from .records import RoyaltyRecords, RecordError, _payload
 from .conductor import ConductorTransport, TransportError, _json
-from .supervision import Court
-from .config import ConfigError, load, resolve
+from .supervision import Royalty
+from .config import ConfigError, canonical_key, load, resolve
 from .preferences import Preferences, read_source, _git
 from .orders import render, OrdersError
 from .conversation import Conversation
@@ -71,7 +71,7 @@ def parser():
     override.add_argument('key'); override.add_argument('file')
     override.add_argument('--owner-message', required=True); override.add_argument('--project', default='')
     orders = commands.add_parser('orders', help='render hash-pinned role standing orders')
-    orders.add_argument('role', choices=('queen', 'secretary', 'worker'))
+    orders.add_argument('role', choices=('queen', 'emissary', 'worker', 'secretary'), metavar='{queen,emissary,worker}')
     orders.add_argument('--owner'); orders.add_argument('--project')
     prompt = commands.add_parser('prompt', help='observe a native Queen prompt without recording answers')
     prompt.add_argument('action', choices=('open', 'close', 'cancel', 'unknown', 'status'))
@@ -80,7 +80,7 @@ def parser():
     settings.add_argument('--script', required=True); settings.add_argument('--state-path', required=True)
     box = commands.add_parser('box-lint', help='validate optional decision box style')
     box.add_argument('file')
-    forward = commands.add_parser('prepare-forward', help='journal a bounded Secretary summary without sending')
+    forward = commands.add_parser('prepare-forward', help='journal a bounded Emissary summary without sending')
     forward.add_argument('outcome_id'); forward.add_argument('file')
     cadence = commands.add_parser('cadence', help='record observations and exact check receipts')
     check_actions = cadence.add_subparsers(dest='cadence_action', required=True)
@@ -95,13 +95,13 @@ def parser():
     due = commands.add_parser('due', help='persist and list due checks without sending or completing them')
     due.add_argument('--project'); due.add_argument('--now'); due.add_argument('--limit', type=int, default=100)
     due.add_argument('--offset', type=int, default=0)
-    wait = commands.add_parser('wait', help='perform one bounded Secretary wait without native actions')
-    wait.add_argument('--project', required=True); wait.add_argument('--secretary-session', required=True)
+    wait = commands.add_parser('wait', help='perform one bounded Emissary wait without native actions')
+    wait.add_argument('--project', required=True); wait.add_argument('--emissary-session', '--secretary-session', dest='secretary_session', metavar='EMISSARY_SESSION', required=True)
     wait.add_argument('--max-seconds', type=int, default=6600)
     wait.add_argument('--poll-seconds', type=int, default=30)
-    rearm = commands.add_parser('rearm-settings', help='print opt-in Secretary hook settings without installing them')
+    rearm = commands.add_parser('rearm-settings', help='print opt-in Emissary hook settings without installing them')
     rearm.add_argument('--script', required=True); rearm.add_argument('--state-path', required=True)
-    rearm.add_argument('--project', required=True); rearm.add_argument('--secretary-session', required=True)
+    rearm.add_argument('--project', required=True); rearm.add_argument('--emissary-session', '--secretary-session', dest='secretary_session', metavar='EMISSARY_SESSION', required=True)
     delegation = commands.add_parser('delegation', help='record scoped grants without activating them by default')
     grant_actions = delegation.add_subparsers(dest='delegation_action', required=True)
     grant_actions.add_parser('categories').add_argument('project')
@@ -158,10 +158,10 @@ def parser():
     ingest = commands.add_parser('ingest', help='read a native report and verify its sender')
     ingest.add_argument('task'); ingest.add_argument('event_id')
     inbox = commands.add_parser('inbox', help='present, but do not consume, pending outcomes')
-    inbox.add_argument('--actor', choices=('queen', 'secretary'), default='queen')
+    inbox.add_argument('--actor', choices=('queen', 'emissary', 'secretary'), metavar='{queen,emissary}', default='queen')
     ack = commands.add_parser('ack', help='acknowledge only specified presented outcomes')
     ack.add_argument('presentation_id'); ack.add_argument('outcome_ids', nargs='+')
-    ack.add_argument('--actor', choices=('queen', 'secretary'), default='queen')
+    ack.add_argument('--actor', choices=('queen', 'emissary', 'secretary'), metavar='{queen,emissary}', default='queen')
     answer = commands.add_parser('answer', help='record an answer obtained from the trusted owner channel')
     answer.add_argument('decision_id'); answer.add_argument('file')
     answer.add_argument('--revision', type=int, required=True)
@@ -232,7 +232,7 @@ def main(argv=None):
             if args.owner or not args.state:
                 view = preview(args)
             else:
-                with CourtRecords(args.state) as records:
+                with RoyaltyRecords(args.state) as records:
                     view = Preferences(records).show(args.project or '')
                 # Show effective values and provenance, not unrelated raw private files.
                 view.pop('sources', None)
@@ -241,14 +241,15 @@ def main(argv=None):
                 output(render(args.role, view['config']))
             else:
                 if args.key:
+                    args.key = canonical_key(args.key)
                     if args.key not in view['config']: raise ConfigError('unknown configuration key')
                     view['config'] = {args.key: view['config'][args.key]}
                 output(view)
             return
         if not args.state:
             p.error('--state is required for royalty record commands')
-        with CourtRecords(args.state) as records:
-            court = Court(records, ConductorTransport())
+        with RoyaltyRecords(args.state) as records:
+            royalty = Royalty(records, ConductorTransport())
             command = args.command
             if command in ('cadence', 'due'):
                 from .cadence import Cadence
@@ -364,6 +365,7 @@ def main(argv=None):
                 prefs = Preferences(records)
                 if args.config_action == 'override':
                     values = load(Path(args.file).read_bytes(), 'overrides')
+                    args.key = canonical_key(args.key)
                     if set(values) != {args.key}: raise ConfigError('override file requires exactly one setting')
                     prefs.override(args.key, values[args.key], owner_message=args.owner_message, project=args.project)
                     result = {'recorded': True}
@@ -381,30 +383,30 @@ def main(argv=None):
                 data = Preferences(records).bind(document(args.file))
                 result = records.create_task(data['task_id'], data['repository'], data['owner'],
                                              metadata=data['metadata'])
-            elif command == 'tick': result = court.tick(args.task)
-            elif command == 'status': result = court.status(args.task)
-            elif command == 'ingest': result = court.ingest(args.task, args.event_id)
-            elif command == 'inbox': result = court.inbox(actor=args.actor)
+            elif command == 'tick': result = royalty.tick(args.task)
+            elif command == 'status': result = royalty.status(args.task)
+            elif command == 'ingest': result = royalty.ingest(args.task, args.event_id)
+            elif command == 'inbox': result = royalty.inbox(actor=args.actor)
             elif command == 'ack':
                 result = records.process_outcomes(args.presentation_id, args.actor, args.outcome_ids)
             elif command == 'answer':
-                result = court.answer(args.decision_id, document(args.file), expected_revision=args.revision,
+                result = royalty.answer(args.decision_id, document(args.file), expected_revision=args.revision,
                                        owner_message=args.owner_message)
             elif command == 'prepare-answer':
-                result = court.prepare_answer(args.decision_id,
+                result = royalty.prepare_answer(args.decision_id,
                     **({'current_head': args.current_head} if args.current_head is not None else {}))
             elif command == 'prepare-dispatch':
                 extra = {}
                 if args.backlog_snapshot: extra['backlog_snapshot'] = reread_backlog(args.backlog_snapshot)
                 if args.idle_source: extra['idle_source'] = document(args.idle_source)
-                result = court.prepare_dispatch(args.task, new_session=args.new_session, **extra)
+                result = royalty.prepare_dispatch(args.task, new_session=args.new_session, **extra)
             elif command == 'deliver':
                 extra = {}
                 if args.current_head is not None: extra['current_head'] = args.current_head
                 if args.backlog_snapshot and records.get_operation(args.operation_id)['state'] == 'prepared':
                     extra['backlog_snapshot'] = reread_backlog(args.backlog_snapshot)
-                result = court.deliver(args.operation_id, **extra)
-            elif command == 'verify': result = court.verify(args.task, **document(args.file))
+                result = royalty.deliver(args.operation_id, **extra)
+            elif command == 'verify': result = royalty.verify(args.task, **document(args.file))
             output(result, compact=command == 'backlog')
     except (ConfigError, OrdersError, HookError) as exc:
         p.exit(1, str(exc) + '\n')

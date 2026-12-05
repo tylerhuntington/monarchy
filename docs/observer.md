@@ -1,6 +1,6 @@
 # Watch the royalty
 
-The observer gives the Secretary a current view of registered task sessions and
+The observer gives the Emissary a current view of registered task sessions and
 pull requests. It reads Conductor and GitHub, then prints JSON. It never launches
 agents, sends messages, changes a PR, or decides that a task is done.
 
@@ -15,17 +15,17 @@ aren't covered by this adapter.
 
 ## Register the work
 
-From your Monarchy checkout, create a private working directory and copy the
-empty example:
+For a new installation, create a private working directory and copy the empty
+example. If you already have a watch list, use its path with `--royalty` below.
 
 ```bash
 mkdir -p .monarchy
-cp examples/court.json .monarchy/court.json
+cp -n examples/royalty.json .monarchy/royalty.json
 ```
 
 The empty file is valid and makes no network requests. Before adding a task,
 replace every example identifier below with a real value. Put this shape in
-`.monarchy/court.json`:
+`.monarchy/royalty.json`:
 
 ```json
 {
@@ -61,13 +61,13 @@ workspace belongs to `repo`; verify that binding when registering the task.
 From the Monarchy checkout, validate the watch list without contacting either service:
 
 ```bash
-python3 bin/monarchy.py check --court .monarchy/court.json
+python3 bin/monarchy.py check --royalty .monarchy/royalty.json
 ```
 
 A valid file returns `"valid": true` and its task count. To read live state:
 
 ```bash
-python3 bin/monarchy.py status --court .monarchy/court.json
+python3 bin/monarchy.py status --royalty .monarchy/royalty.json
 ```
 
 The result has one row per task. Each row contains the session status, optional
@@ -85,7 +85,7 @@ From the same checkout, run a bounded watch:
 
 ```bash
 python3 bin/monarchy.py watch \
-  --court .monarchy/court.json \
+  --royalty .monarchy/royalty.json \
   --state .monarchy/watch.json \
   --interval 30 \
   --timeout 600
@@ -118,7 +118,7 @@ atomically. A lock prevents two watchers from using the same state at once.
 Use a separate state file for each Monarchy installation. Malformed or mismatched state produces
 an error instead of silently starting over.
 
-The Secretary reads the result and chooses the next authorized action. The
+The Emissary reads the result and chooses the next authorized action. The
 watch doesn't wake a stopped agent or install a background service. After a
 crash, read current status and compare it with retained task and handoff records:
 the state file is a change baseline, not a durable message queue or acceptance

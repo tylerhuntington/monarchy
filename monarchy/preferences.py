@@ -5,10 +5,10 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
-from .config import ConfigError, KEYS, defaults_digest, load, resolve, widening
+from .config import ConfigError, KEYS, canonical_key, defaults_digest, load, resolve, widening
 from .orders import render
 from .conductor import MAX_TEXT_BYTES
-from .records import Conflict, RecordError, owner_answered
+from .records import Conflict, RecordError, owner_answered, system_task_ids
 
 REVISION = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 SOURCE_FIELDS = {'commit', 'path', 'blob', 'sha256', 'bytes', 'layer', 'repository'}
@@ -171,15 +171,12 @@ class Preferences:
     def founding(self, owner, project=None):
         config = self._candidate(owner, project)
         self._effective_candidate(owner, project)
-        try:
-            self.records.get_task('court.config')
-        except RecordError:
-            self.records.create_task('court.config', 'monarchy/court', 'queen',
-                                     metadata={'kind': 'configuration-confirmation'})
+        with self.records._transaction():
+            task_id = self.records._system_task('config', 'configuration-confirmation')
         boxes = []
         for category, value in self._founding_specs(config):
             key = self._decision(category, value)
-            decision = self.records.open_decision(key, 'court.config', {
+            decision = self.records.open_decision(key, task_id, {
                 'kind': 'founding.' + category, 'proposed': value,
                 'question': 'Use these role profiles?' if category == 'profiles' else 'Use this timezone?',
                 'options': ['Confirm (Recommended)', 'Choose Different Values'], 'generation': 1})
@@ -188,7 +185,7 @@ class Preferences:
             boxes.append(decision)
         review = self._pin_review(owner, project, config)
         if review is not None:
-            row = self.records.open_decision(self._decision('pin', review), 'court.config', {
+            row = self.records.open_decision(self._decision('pin', review), task_id, {
                 'kind': 'config.pin-review', 'proposed': review, 'generation': 1,
                 'question': 'Approve these exact configuration sources and changes?',
                 'options': ['Confirm Changes (Recommended)', 'Keep Current Pin']})
@@ -198,7 +195,7 @@ class Preferences:
     def _approved(self, config):
         for category, value in self._founding_specs(config):
             row = self.records.get_decision(self._decision(category, value))
-            if (row['task_id'] != 'court.config' or row['payload'].get('proposed') != value
+            if (row['task_id'] not in system_task_ids('config') or row['payload'].get('proposed') != value
                     or not owner_answered(row) or not accepted(row['answer'])):
                 raise Conflict('founding confirmation is required')
 
@@ -247,11 +244,12 @@ class Preferences:
 
     def require_current(self, project=''):
         view = self.show(project)
-        if view['held'] or any(view['config'][k]['value'] for k in ('court.paused', 'court.stopped')):
+        if view['held'] or any(view['config'][k]['value'] for k in ('royalty.paused', 'royalty.stopped')):
             raise Conflict('royalty configuration is held')
         return view
 
     def override(self, key, value, *, owner_message, project=''):
+        key = canonical_key(key)
         if key not in KEYS:
             raise ConfigError('unknown override key')
         if project and KEYS[key]['home'] != 'project':
@@ -310,7 +308,7 @@ class Preferences:
 def admission_check(records, task):
     """Called inside operation admission's transaction; holds never stop readback."""
     restrictions = resolve(overrides=records.config_overrides(task['repository']))
-    if any(restrictions[k]['value'] for k in ('court.paused', 'court.stopped')):
+    if any(restrictions[k]['value'] for k in ('royalty.paused', 'royalty.stopped')):
         raise Conflict('royalty configuration is held')
     if not records.has_pins():
         if task['metadata'].get('config_pin'):

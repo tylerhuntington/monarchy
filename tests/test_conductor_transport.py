@@ -265,7 +265,7 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(classify_provenance(native)["kind"], "api_key")
 
     def report(self, **changes):
-        envelope = {"version": 1, "kind": "monarchy.report", "court_id": "court-1",
+        envelope = {"version": 1, "kind": "monarchy.report", "royalty_id": "royalty-1",
                     "task_id": "task-1", "attempt_id": "attempt-1", "report_id": MESSAGE,
                     "sender_session_id": SOURCE, "recipient_session_id": SESSION,
                     "report": {"status": "complete", "summary": "Checked the requested result",
@@ -274,7 +274,7 @@ class TransportTests(unittest.TestCase):
         return envelope
 
     def members(self):
-        return {SOURCE: {**binding(SOURCE, SOURCE_WORKSPACE), "court_id": "court-1",
+        return {SOURCE: {**binding(SOURCE, SOURCE_WORKSPACE), "royalty_id": "royalty-1",
                          "task_id": "task-1", "attempt_id": "attempt-1", "role": "worker"}}
 
     def test_cross_workspace_report_uses_native_sender_and_local_assignment(self):
@@ -282,7 +282,7 @@ class TransportTests(unittest.TestCase):
         native = event(text=text)
         run = Runner([workspace(), status(), session(), native,
                       workspace(SOURCE_WORKSPACE), status(SOURCE, SOURCE_WORKSPACE), session(SOURCE)])
-        result = ConductorTransport(run).accept_report("native-event", "court-1", binding(), self.members())
+        result = ConductorTransport(run).accept_report("native-event", "royalty-1", binding(), self.members())
         self.assertEqual(result["envelope"]["task_id"], "task-1")
         self.assertFalse(result["owner_authority"])
         self.assertEqual(result["provenance"]["sender_session_id"], SOURCE)
@@ -292,23 +292,23 @@ class TransportTests(unittest.TestCase):
         native["content"]["senderId"] = "owner-id"
         run = Runner([workspace(), status(), session(), native])
         with self.assertRaises(TransportError):
-            ConductorTransport(run).accept_report("native-event", "court-1", binding(), self.members())
+            ConductorTransport(run).accept_report("native-event", "royalty-1", binding(), self.members())
 
-    def test_wrong_attempt_and_court_are_rejected(self):
-        for changes in ({"attempt_id": "old-attempt"}, {"court_id": "other-court"},
+    def test_wrong_attempt_and_royalty_are_rejected(self):
+        for changes in ({"attempt_id": "old-attempt"}, {"royalty_id": "other-royalty"},
                         {"recipient_session_id": SOURCE}):
             with self.subTest(changes=changes):
                 native = event(text=report_text(self.report(**changes)))
                 run = Runner([workspace(), status(), session(), native])
                 with self.assertRaises(TransportError):
-                    ConductorTransport(run).accept_report("native-event", "court-1", binding(), self.members())
+                    ConductorTransport(run).accept_report("native-event", "royalty-1", binding(), self.members())
 
     def test_report_sender_workspace_is_verified(self):
         native = event(text=report_text(self.report()))
         run = Runner([workspace(), status(), session(), native,
                       workspace(SOURCE_WORKSPACE), status(SOURCE, WORKSPACE)])
         with self.assertRaises(TransportError):
-            ConductorTransport(run).accept_report("native-event", "court-1", binding(), self.members())
+            ConductorTransport(run).accept_report("native-event", "royalty-1", binding(), self.members())
 
     def test_report_does_not_accept_authority_message_kind(self):
         with self.assertRaises(TransportError):
@@ -345,11 +345,11 @@ class TransportTests(unittest.TestCase):
                 report_text(envelope)
 
     def test_duplicate_report_json_keys_are_rejected(self):
-        text = report_text(self.report()).replace('"court_id":"court-1"',
-                                                 '"court_id":"wrong","court_id":"court-1"')
+        text = report_text(self.report()).replace('"royalty_id":"royalty-1"',
+                                                 '"royalty_id":"wrong","royalty_id":"royalty-1"')
         run = Runner([workspace(), status(), session(), event(text=text)])
         with self.assertRaises(TransportError):
-            ConductorTransport(run).accept_report("native-event", "court-1", binding(), self.members())
+            ConductorTransport(run).accept_report("native-event", "royalty-1", binding(), self.members())
 
 
 if __name__ == "__main__":

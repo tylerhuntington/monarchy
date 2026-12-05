@@ -10,7 +10,7 @@ import tempfile
 from threading import Barrier
 import unittest
 
-from monarchy.records import Conflict, CourtRecords, RecordError, StaleGeneration
+from monarchy.records import Conflict, RoyaltyRecords, RecordError, StaleGeneration
 
 
 # These journal-state fixtures send status/control reads. Native writer
@@ -19,20 +19,20 @@ READ_BINDING = {"repo": "example/project", "session_id": "worker-1"}
 READ_METADATA = {"execution_mode": "read-only", "binding": READ_BINDING}
 
 
-class CourtRecordsTests(unittest.TestCase):
+class RoyaltyRecordsTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.path = Path(self.temporary.name) / "court" / "records.sqlite3"
+        self.path = Path(self.temporary.name) / "royalty" / "records.sqlite3"
 
     def test_duplicate_event_survives_restart_and_conflict_is_rejected(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             task = records.create_task("task-1", "example/project", "worker-1")
             event = records.record_event(
                 "event-1", "task-1", task["generation"], "worker-1",
                 "progress", {"message": "building", "count": 1},
             )
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             retry = records.record_event(
                 "event-1", "task-1", 1, "worker-1", "progress",
                 {"count": 1, "message": "building"},
@@ -46,7 +46,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(records.get_event("event-1"), event)
 
     def test_claim_acknowledges_only_its_actor_and_frozen_event_set(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             records.record_event("event-1", "task-1", 1, "worker-1", "progress", {})
             claim = records.claim_events("secretary-1", "task-1", limit=1)
@@ -56,7 +56,7 @@ class CourtRecordsTests(unittest.TestCase):
             with self.assertRaises(Conflict):
                 records.ack_events(claim["claim_id"], "secretary-1", ["event-1", "event-2"])
             self.assertIsNone(records.get_event("event-1")["processed_at"])
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.claim_events("secretary-1", "task-1"), claim)
             records.ack_events(claim["claim_id"], "secretary-1", ["event-1"])
             records.ack_events(claim["claim_id"], "secretary-1", ["event-1"])
@@ -66,7 +66,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(next_claim["event_ids"], ["event-2"])
 
     def test_reassignment_fences_old_writers_and_claims_without_losing_events(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             original = records.record_event("event-1", "task-1", 1, "worker-1", "progress", {})
             old_claim = records.claim_events("secretary-1", "task-1")
@@ -88,13 +88,13 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertIsNone(records.claim_events("secretary-2", "task-1"))
 
     def test_outcome_presentation_is_not_processing_and_survives_restart(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             outcome = records.record_outcome("outcome-1", "task-1", {"result": "review needed"}, recipient="queen-1")
             presentation = records.present_outcomes("queen-1", limit=1)
             self.assertIsNone(records.present_outcomes("queen-2"))
             self.assertIsNone(records.get_outcome("outcome-1")["processed_at"])
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.present_outcomes("queen-1"), presentation)
             self.assertEqual(records.record_outcome("outcome-1", "task-1", {"result": "review needed"}, recipient="queen-1"), outcome)
             with self.assertRaises(Conflict):
@@ -110,7 +110,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(records.present_outcomes("queen-1")["outcome_ids"], ["outcome-2"])
 
     def test_pending_decision_survives_progress_done_and_outcome_processing(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             decision = records.open_decision("decision-1", "task-1", {"question": "Which format?"})
             for index, kind in enumerate(("progress", "done")):
@@ -118,7 +118,7 @@ class CourtRecordsTests(unittest.TestCase):
             records.record_outcome("outcome-1", "task-1", {"result": "done"})
             shown = records.present_outcomes("queen")
             records.process_outcomes(shown["presentation_id"], "queen", shown["outcome_ids"])
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.get_decision("decision-1"), decision)
             self.assertEqual(records.get_decision("decision-1")["state"], "pending")
             answered = records.answer_decision(
@@ -134,13 +134,13 @@ class CourtRecordsTests(unittest.TestCase):
 
     def test_unknown_operation_survives_restart_and_cannot_be_reprepared(self):
         request = {"generation": 1, "binding": READ_BINDING, "message_id": "native-message-1", "text": "continue", "session_id": "worker-1"}
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1", metadata=READ_METADATA)
             prepared = records.prepare_operation("operation-1", "task-1", "send_message", request)
             self.assertEqual(prepared["state"], "prepared")
             records.set_operation_state("operation-1", "in_flight", expected_state="prepared")
             unknown = records.set_operation_state("operation-1", "unknown", expected_state="in_flight", result={"reason": "response lost"})
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.get_operation("operation-1"), unknown)
             self.assertEqual(records.prepare_operation("operation-1", "task-1", "send_message", request), unknown)
             with self.assertRaises(Conflict):
@@ -154,7 +154,7 @@ class CourtRecordsTests(unittest.TestCase):
 
     def test_task_metadata_is_immutable_until_assignment_compare_and_swap(self):
         metadata = {"brief": "Inspect the export", "source": "a" * 40, "binding": {"workspace": "space-1"}}
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             task = records.create_task("task-1", "example/project", "worker-1", metadata=metadata)
             self.assertEqual(task["metadata"], metadata)
             with self.assertRaises(Conflict):
@@ -165,7 +165,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(changed["metadata"], {"source": "b" * 40})
 
     def test_changed_decision_cannot_reuse_an_earlier_answer(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             records.open_decision("decision-1", "task-1", {"generation": 1, "question": "Use CSV?"})
             records.answer_decision("decision-1", {"yes": True}, expected_revision=1, owner_message="message-1")
@@ -184,12 +184,12 @@ class CourtRecordsTests(unittest.TestCase):
     def test_original_decision_creation_replays_without_replacing_later_revisions(self):
         original = {"generation": 1, "question": "Continue?"}
         revised = {"generation": 1, "question": "A clarified question?"}
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             records.open_decision("decision-1", "task-1", original)
             records.revise_decision("decision-1", revised, expected_revision=1)
             current = records.answer_decision("decision-1", {"yes": True}, expected_revision=2, owner_message="message-2")
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.open_decision("decision-1", "task-1", original), current)
             self.assertEqual(records.get_decision("decision-1"), current)
             with self.assertRaises(Conflict):
@@ -201,7 +201,7 @@ class CourtRecordsTests(unittest.TestCase):
                 records.open_decision("decision-1", "task-2", original)
 
     def test_bounded_queries_paginate_and_filter_without_dropping_pending_work(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             for index in range(3):
                 suffix = str(index)
                 task_id = "task-" + suffix
@@ -238,7 +238,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(len(records.list_decisions(task_id="task-0", state="pending", offset=100)), 2)
 
     def test_send_admission_is_exclusive_and_assignment_is_fenced_until_reconciled(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1", metadata=READ_METADATA)
             records.prepare_operation("operation-1", "task-1", "send_message", {"generation": 1, "binding": READ_BINDING})
             records.set_operation_state("operation-1", "in_flight", expected_state="prepared")
@@ -257,7 +257,7 @@ class CourtRecordsTests(unittest.TestCase):
             self.assertEqual(records.get_operation("operation-2")["state"], "prepared")
 
     def test_decision_delivery_is_fenced_against_revision_and_pending_answers(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1", metadata=READ_METADATA)
             records.open_decision("decision-1", "task-1", {"question": "Continue?"})
             request = {"generation": 1, "binding": READ_BINDING, "decision_id": "decision-1", "decision_revision": 1}
@@ -286,28 +286,28 @@ class CourtRecordsTests(unittest.TestCase):
                 records.prepare_operation("cross-task", "task-2", "send_message", request)
 
     def test_existing_records_are_validated_as_data_and_foreign_schema_is_rejected(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
         with sqlite3.connect(self.path) as raw:
             raw.execute("UPDATE tasks SET owner = '../untrusted'")
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             with self.assertRaises(RecordError):
                 records.get_task("task-1")
         with sqlite3.connect(self.path) as raw:
             raw.execute("UPDATE tasks SET owner = 'worker-1', metadata = ?", ('{"too_big":"' + 'x' * 65536 + '"}',))
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             with self.assertRaises(RecordError):
                 records.get_task("task-1")
         with sqlite3.connect(self.path) as raw:
             raw.execute("CREATE TRIGGER foreign_behavior AFTER INSERT ON tasks BEGIN DELETE FROM events; END")
         with self.assertRaises(RecordError):
-            CourtRecords(self.path)
+            RoyaltyRecords(self.path)
 
     def concurrently(self, count, action):
         barrier = Barrier(count)
 
         def run(index):
-            with CourtRecords(self.path) as records:
+            with RoyaltyRecords(self.path) as records:
                 barrier.wait(timeout=10)
                 try:
                     return action(records, index)
@@ -318,7 +318,7 @@ class CourtRecordsTests(unittest.TestCase):
             return list(executor.map(run, range(count)))
 
     def test_concurrent_events_deduplicate_reject_conflicts_and_preserve_distinct_writes(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
         identical = self.concurrently(8, lambda records, index: records.record_event(
             "same-event", "task-1", 1, "worker-1", "progress", {"value": 1},
@@ -332,11 +332,11 @@ class CourtRecordsTests(unittest.TestCase):
             f"event-{index}", "task-1", 1, "worker-1", "progress", {},
         ))
         self.assertEqual(len({row["sequence"] for row in distinct}), 8)
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(len(records.list_events()), 10)
 
     def test_concurrent_claims_are_disjoint_and_repeated_actor_claim_is_stable(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             for index in range(10):
                 records.record_event(f"event-{index}", "task-1", 1, "worker-1", "progress", {})
@@ -344,18 +344,18 @@ class CourtRecordsTests(unittest.TestCase):
         self.assertEqual(len({event for claim in claims for event in claim["event_ids"]}), 10)
         repeated = self.concurrently(5, lambda records, index: records.claim_events("secretary-0", "task-1"))
         self.assertTrue(all(claim["claim_id"] == claims[0]["claim_id"] for claim in repeated))
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertIsNone(records.claim_events("secretary-other", "task-1"))
 
     def test_concurrent_reassignment_and_send_admission_have_one_winner(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1", metadata=READ_METADATA)
             records.prepare_operation("operation-1", "task-1", "send_message", {"generation": 1, "binding": READ_BINDING})
         admission = self.concurrently(8, lambda records, index: records.set_operation_state(
             "operation-1", "in_flight", expected_state="prepared",
         ))
         self.assertEqual(sum(isinstance(row, Conflict) for row in admission), 7)
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.set_operation_state("operation-1", "confirmed", expected_state="in_flight")
             records.prepare_operation("operation-2", "task-1", "send_message", {"generation": 1, "binding": READ_BINDING})
         race = self.concurrently(2, lambda records, index: (
@@ -363,7 +363,7 @@ class CourtRecordsTests(unittest.TestCase):
             else records.set_operation_state("operation-2", "in_flight", expected_state="prepared")
         ))
         self.assertEqual(sum(isinstance(row, Conflict) for row in race), 1)
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             operation = records.get_operation("operation-2")
             if operation["state"] == "in_flight":
                 self.assertEqual(records.get_task("task-1")["generation"], 1)
@@ -375,7 +375,7 @@ class CourtRecordsTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(row, StaleGeneration) for row in assignments), 7)
 
     def test_concurrent_decision_revision_and_answer_admission_have_one_winner(self):
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1", metadata=READ_METADATA)
             records.open_decision("decision-1", "task-1", {"question": "Continue?"})
             records.answer_decision("decision-1", {"yes": True}, expected_revision=1, owner_message="message-1")
@@ -387,7 +387,7 @@ class CourtRecordsTests(unittest.TestCase):
             if index == 0 else records.set_operation_state("operation-1", "in_flight", expected_state="prepared")
         ))
         self.assertEqual(sum(isinstance(row, Conflict) for row in results), 1)
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             operation = records.get_operation("operation-1")
             decision = records.get_decision("decision-1")
             if operation["state"] == "in_flight":
@@ -398,8 +398,8 @@ class CourtRecordsTests(unittest.TestCase):
     def test_abrupt_process_exit_preserves_committed_work_and_unknown_effects(self):
         script = """
 import os, sys
-from monarchy.records import CourtRecords
-records = CourtRecords(sys.argv[1])
+from monarchy.records import RoyaltyRecords
+records = RoyaltyRecords(sys.argv[1])
 binding = {'repo': 'example/project', 'session_id': 'worker-1'}
 records.create_task('task-1', 'example/project', 'worker-1', metadata={'execution_mode': 'read-only', 'binding': binding})
 records.record_event('event-1', 'task-1', 1, 'worker-1', 'progress', {})
@@ -411,7 +411,7 @@ os._exit(17)
 """
         result = subprocess.run([sys.executable, "-c", script, str(self.path)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 17, result.stderr)
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             self.assertEqual(records.claim_events("secretary", "task-1")["event_ids"], ["event-1"])
             self.assertEqual(records.present_outcomes("queen")["outcome_ids"], ["outcome-1"])
             self.assertEqual(records.get_decision("decision-1")["state"], "pending")
@@ -425,7 +425,7 @@ os._exit(17)
             nested = {"nested": nested}
         invalid_payloads = [{"text": "x" * 65536}, {"bad": float("nan")}, {"bad": object()},
                             {"bad": 2**64}, {"bad": "\ud800"}, {"many": [0] * 5000}, nested]
-        with CourtRecords(self.path) as records:
+        with RoyaltyRecords(self.path) as records:
             records.create_task("task-1", "example/project", "worker-1")
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
@@ -440,12 +440,12 @@ os._exit(17)
             self.assertEqual(records.list_events(), [])
         os.chmod(self.path, 0o644)
         with self.assertRaises(RecordError):
-            CourtRecords(self.path)
+            RoyaltyRecords(self.path)
         os.chmod(self.path, 0o600)
         link = self.path.with_name("linked.sqlite3")
         link.symlink_to(self.path)
         with self.assertRaises(RecordError):
-            CourtRecords(link)
+            RoyaltyRecords(link)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ Exact native identities and transcript evidence stay in the private audit.
 
 | Scenario | Status | Evidence and limits |
 | --- | --- | --- |
-| Approved Queen and Secretary profiles | Observed | Actual initial session configuration and result metadata confirmed the approved model, effort, and Fast Mode values. Absence of a field was not treated as proof. |
+| Approved Queen and coordinator profiles | Observed | Actual initial session configuration and result metadata confirmed the approved model, effort, and Fast Mode values. Absence of a field was not treated as proof. |
 | Initial unknown prompt hold | Observed | Before the parser alias update, the prepared forward retained its identity and performed no native send while prompt state was unknown. |
 | Ordinary open prompt hold | Observed | On the normal journey source above, the real open prompt held the original prepared forward without a native send. |
 | Actual owner answer closes the same prompt | Observed | The real supported question returned the owner's Continue selection. The open at `2026-11-22T12:19:29-08:00` and close at `2026-11-22T12:39:37-08:00` used the same tool ID. |

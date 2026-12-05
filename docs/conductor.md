@@ -1,6 +1,6 @@
 # Run the royalty in Conductor
 
-Use one Monarchy cloud workspace for the Queen and Secretary, and one isolated
+Use one Monarchy cloud workspace for the Queen and Emissary, and one isolated
 project workspace per independent task. Sequential stages can share a task
 workspace after a verified handoff.
 
@@ -14,17 +14,17 @@ that guide binds to. Cloning Monarchy creates none of them.
 
 ## Establish the leadership
 
-The owner starts the Queen. Under that assignment, establish a Secretary session
+The owner starts the Queen. Under that assignment, establish an Emissary session
 in the same Monarchy workspace with the selected profile, its role instructions,
 and the royalty's scope. Record both native session IDs in `.monarchy/leadership.md`
-and have the Secretary verify its assignment.
+and have the Emissary verify its assignment.
 
 The current CLI can enable fast mode but cannot explicitly disable it. The
 runtime therefore holds new-session requests with `fast_mode=False`. For that
 profile, use a separately created session and verify its observed fields before
 dispatch. Do not treat an omitted flag as proof of the requested setting.
 
-A new Queen or Secretary follows [succession](succession.md). Do not take over a
+A new Queen or Emissary follows [succession](succession.md). Do not take over a
 session because its title resembles a role, or supervise an existing workspace
 without a direct assignment or an authorized handover.
 
@@ -64,7 +64,7 @@ Verify the repository, workspace/session relationship, observable profile fields
 and task scope before registering the task in the runtime journal. The native
 readback does not expose the agent type; missing fields remain unobserved. Native
 title or model labels do not prove billing entitlement or approval provenance.
-The observer's `.monarchy/court.json` is an optional watch list, not the runtime
+The observer's `.monarchy/royalty.json` is an optional watch list, not the runtime
 record. Do not change a model or billing route after failure without applicable
 authority.
 
@@ -96,7 +96,7 @@ route must hold when that state is open or unknown. Missing or ambiguous human
 provenance must not authorize expanded scope.
 
 The [observer](observer.md) returns changes to the active caller; it doesn't
-install a re-arm hook or wake a stopped agent. The Secretary must arrange the
+install a re-arm hook or wake a stopped agent. The Emissary must arrange the
 next bounded check and report degraded or interrupted supervision.
 
 ## Retire a workspace
