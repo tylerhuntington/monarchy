@@ -3,9 +3,16 @@ import hashlib
 import json
 from pathlib import Path
 
-from ..orders import OrdersError, ROLES
+from ..orders import MARKER, OrdersError, ROLES
 
 ROOT = Path(__file__).with_name('t3')
+# Only these role-specific blocks may specialize portable routing. Immutable
+# rules and the owner's omission settings stay under the portable renderer.
+ROUTING_RULES = {
+    'queen': {'delivery.owner-review'},
+    'secretary': {'delivery.supervision'},
+    'worker': {'worker.report-route', 'delivery.worker-return'},
+}
 
 
 def contract(profile):
@@ -28,10 +35,19 @@ def contract(profile):
         raise OrdersError('built-in runtime contract is unavailable or altered') from exc
 
 
-def fragment(role, selection):
+def apply_fragment(role, selection, selected):
     if contract(selection['id']) != selection:
         raise OrdersError('runtime contract differs from the approved pin')
     raw = (ROOT / (role + '.md')).read_bytes()
     if hashlib.sha256(raw).hexdigest() != selection['rules'][role]:
         raise OrdersError('runtime order differs from the approved pin')
-    return 't3.issue-parent.' + role, raw.decode().strip()
+    text = raw.decode()
+    markers = list(MARKER.finditer(text))
+    blocks = {}
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        blocks[marker.group(1)] = text[marker.start():end].strip()
+    profile_rule = 't3.issue-parent.' + role
+    if len(markers) != len(blocks) or set(blocks) != ROUTING_RULES[role] | {profile_rule}:
+        raise OrdersError('unexpected T3 routing rule')
+    return [(rule, blocks.get(rule, block)) for rule, block in selected] + [(profile_rule, blocks[profile_rule])]

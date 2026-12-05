@@ -2,8 +2,8 @@
   "id": "t3",
   "version": 1,
   "rules": {
-    "queen": "c446916c1cfcb03f01d3dc0bff27ea59d58e2095aee25907c0bbac95549ecdcc",
-    "secretary": "8b4fd0a44ba08663cd3dce7f63feb82cb7f935652e39870bc699e89f2f6883cf",
-    "worker": "13146111e77ad746c0b9e1784818e7af117575f5ad0bb7337e7878c7a773dc1d"
+    "queen": "df02926c00d9f50e5a4a867a5ae27a34b9cfdf5e7dc5a8ec2989edc8fd3d7a1d",
+    "secretary": "e71e28b66f0cc50ba628af50e2027a0a4efcbb354f8a6ede5960e16cfa8c7e5d",
+    "worker": "7cfe0a5e4f726159ab22d99b304b4eacda20ed2617c40cca90ec3b31b4d4585c"
   }
 }

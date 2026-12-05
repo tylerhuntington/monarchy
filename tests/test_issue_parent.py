@@ -81,6 +81,22 @@ class IssueParentTests(unittest.TestCase):
             with patch('monarchy.variants.ROOT', Path(altered)), self.assertRaises(SystemExit):
                 self.cli('orders', 'worker', '--project', PROJECT)
 
+    def test_selected_orders_resolve_delivery_roles_in_place(self):
+        self.pin(profile='t3')
+        self.pin(self.project)
+        expected = {
+            'queen': ("Verify the parent's packet via the Emissary", 'Recover the delivery board'),
+            'secretary': ('Follow up with that same parent', 'Monitor the published head, repair'),
+            'worker': ('registers and owns the single native PR watch', 'Send routine reports to the recorded Emissary'),
+        }
+        for role, (included, displaced) in expected.items():
+            orders = self.cli('orders', role, '--project', PROJECT)
+            text = ' '.join(orders['text'].split())
+            with self.subTest(role=role):
+                self.assertIn(included, text)
+                self.assertNotIn(displaced, text)
+                self.assertEqual(len(orders['rule_ids']), len(set(orders['rule_ids'])))
+
     def call(self, action, req):
         target = self.root / 'input.json'
         target.write_text(json.dumps(req))
@@ -130,16 +146,28 @@ class IssueParentTests(unittest.TestCase):
         fields = dict(ids, number=1)
         if action == 'return':
             fields['observation'] = observation or {'evidence': 'native-result'}
-            native['result_digest'] = digest(fields['observation'])
+            child_result = fields['observation'].copy()
+            if child_result.get('kind') == 'published':
+                del child_result['watch_ref']
+            if child_result.get('kind') == 'review-ready':
+                child_result['packet'] = child_result['packet'].copy()
+                for key in ('why', 'change', 'impact', 'inspect', 'risk', 'decision'):
+                    del child_result['packet'][key]
+            native['result_digest'] = digest(child_result)
         native.update(overrides)
         req = self.request(action, native, **fields)
         self.events[req['event']]['occupied'] = [ids['thread']]
         if action == 'return':
             self.events[req['event']]['parent_receipt'] = dict(actor='parent', task=ids['task'],
                 run=ids['run'], result_digest=native['result_digest'])
-            if fields['observation'].get('kind') == 'published':
-                self.events[req['event']]['parent_receipt']['watch'] = {
-                    'owner': 'parent', 'ref': fields['observation']['watch_ref']}
+            kind = fields['observation'].get('kind')
+            if kind in ('published', 'review-ready'):
+                self.events[req['event']]['pr_watches'] = {
+                    'repository': PROJECT, 'pr': 12, 'complete': True,
+                    'active': [{'owner': 'parent', 'ref': 'watch'}]}
+            if kind == 'review-ready':
+                self.events[req['event']]['parent_receipt']['assembled_packet_digest'] = digest(
+                    fields['observation']['packet'])
         return req
 
     def test_reservation_binding_and_untrusted_input(self):
@@ -199,6 +227,12 @@ class IssueParentTests(unittest.TestCase):
         published = dict(kind='published', pr=12, head=delivery.HEAD, base=delivery.BASE,
                          stopped_ref='stopped', watch_ref='watch', head_repository=PROJECT,
                          head_branch='work/item-1')
+        for active in ([], [{'owner': self.host, 'ref': 'watch'}],
+                       [{'owner': 'parent', 'ref': 'watch'}, {'owner': self.host, 'ref': 'another'}]):
+            req = self.stage('implement', 'return', published)
+            self.events[req['event']]['pr_watches']['active'] = active
+            with self.subTest(active=active), self.assertRaises(SystemExit):
+                self.call('return', req)
         self.call('return', self.stage('implement', 'return', published))
         self.assertEqual(self.lane()['issue_parent']['watch_owner'], 'parent')
         self.call('refill', self.request('refill', **self.inputs([1, 2])))
@@ -206,6 +240,10 @@ class IssueParentTests(unittest.TestCase):
             self.call('admit', self.stage('review', fresh_review=False))
         self.call('admit', self.stage('review'))
         review = dict(kind='review-ready', packet=self.review(), stopped_ref='stopped')
+        req = self.stage('review', 'return', review)
+        self.events[req['event']]['parent_receipt'].pop('assembled_packet_digest')
+        with self.assertRaises(SystemExit):
+            self.call('return', req)
         self.call('return', self.stage('review', 'return', review))
         self.assertEqual(self.lane()['issue_parent']['packet_owner'], 'parent')
         with self.assertRaises(SystemExit):

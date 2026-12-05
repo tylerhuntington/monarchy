@@ -180,6 +180,33 @@ def _admit(board, project, req, lane, evidence, binding):
     return {'assignment': assignment}
 
 
+def _check_return_receipts(project, lane, binding, assignment, observation, evidence, native):
+    # The reviewer supplies verified facts. The parent can assemble the decision
+    # text afterwards without requiring the child to predict the final packet.
+    kind = observation.get('kind')
+    result = observation.copy()
+    receipt = {'actor': binding['thread'], 'task': assignment['task'], 'run': assignment['run']}
+    if kind == 'review-ready':
+        packet = observation.get('packet')
+        if not isinstance(packet, dict):
+            raise Conflict('review return requires a parent packet')
+        presentation = {'why', 'change', 'impact', 'inspect', 'risk', 'decision'}
+        result['packet'] = {k: v for k, v in packet.items() if k not in presentation}
+        receipt['assembled_packet_digest'] = digest(packet)
+    if kind in {'published', 'review-ready'}:
+        ref = result.pop('watch_ref') if kind == 'published' else lane['watch_ref']
+        pr = observation['pr'] if kind == 'published' else lane['pr']
+        expected = {'repository': project, 'pr': pr, 'complete': True,
+                    'active': [{'owner': binding['thread'], 'ref': ref}]}
+        watches = evidence.get('pr_watches')
+        if (not isinstance(watches, dict) or watches.get('complete') is not True
+                or type(watches.get('pr')) is not int or watches != expected):
+            raise Conflict('the issue parent needs sole verified watch coverage for this PR')
+    receipt['result_digest'] = digest(result)
+    if native.get('result_digest') != receipt['result_digest'] or evidence.get('parent_receipt') != receipt:
+        raise Conflict('native stage result or parent receipt differs from the return')
+
+
 def _return(board, project, req, lane, evidence, binding):
     native, assignment = _assignment(lane, req, evidence, binding)
     if assignment['stage'] in {'review', 'ship', 'verify'}:
@@ -191,14 +218,7 @@ def _return(board, project, req, lane, evidence, binding):
     observation = req['observation']
     if not isinstance(observation, dict):
         raise Conflict('stage needs a typed result')
-    if native.get('result_digest') != digest(observation):
-        raise Conflict('return evidence differs from the native result')
-    receipt = {'actor': binding['thread'], 'task': assignment['task'], 'run': assignment['run'],
-               'result_digest': digest(observation)}
-    if observation.get('kind') == 'published':
-        receipt['watch'] = {'owner': binding['thread'], 'ref': observation.get('watch_ref')}
-    if evidence.get('parent_receipt') != receipt:
-        raise Conflict('the bound parent must receive and supervise this result')
+    _check_return_receipts(project, lane, binding, assignment, observation, evidence, native)
     if stage in RETURNS:
         if observation.get('kind') not in RETURNS[stage]:
             raise Conflict('return kind differs from the admitted stage')

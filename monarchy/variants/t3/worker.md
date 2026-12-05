@@ -1,6 +1,23 @@
 <!-- rule:t3.issue-parent.worker -->
-The issue parent owns the PR watch, exact-candidate merge packet and requested
-endpoint verification. Delegate applicable stages as direct children. A stage
-worker returns its task, run, stage and evidence to that same parent. Independent
-review needs a fresh child and the exact candidate. The coordinator records the
-parent's readbacks on the project board.
+The issue parent delegates each applicable stage to a named direct native child
+using delegate_task. Use an isolated implementation checkout, one active writer,
+and a fresh independent review child on the exact candidate. The parent
+registers and owns the single native PR watch, acts on its events, assembles
+the exact-candidate human merge packet and verifies the requested endpoint.
+Redirect a proposed top-level stage or out-of-charter task through the assigned
+return channel and follow its handoff.
+
+<!-- rule:worker.report-route -->
+A stage child returns task, run, stage and evidence to the bound issue parent.
+The parent reports to the coordinator, who records the return and follows up.
+The Emissary carries verified results and genuine human decisions to the Queen.
+Retain an undelivered report until its route is recovered. Keep operator
+contact and credentials within their approved channels.
+
+<!-- rule:delivery.worker-return -->
+Within the assigned stage, diagnose, implement, test or review as briefed.
+Return the exact candidate, evidence and outstanding obligations to the parent.
+The reviewer supplies independent findings and checked evidence. The parent
+uses these to assemble the packet with the change, impact, risk, inspection
+and decision. Include privacy-checked base and candidate visuals or explain
+why there is no visible change. The operator approves the exact merge candidate.

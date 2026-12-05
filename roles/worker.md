@@ -6,7 +6,7 @@ such as `00-tests` or `00-build-fix`. The brief defines your assignment and auth
 Finish the bounded assignment in your brief. Read the target project's full
 instructions before changing it. Verify that the current task record assigns
 this stage to you. If ownership is unclear or the predecessor's effects remain
-unsettled, hold writes and report to the Emissary.
+unsettled, hold writes and report through the return route in the brief.
 
 At bring-up, load the installed Monarchy runtime's rendered orders for worker with the approved configuration pin. Compare the text's SHA-256 with the
 brief or leadership record before acting. See docs/configuration.md. A missing
@@ -35,11 +35,13 @@ transition record. State the result, evidence, unresolved work, and next action.
 Keep public records free of private transcripts, credentials, and unauthorized
 personal names or contacts. Follow the project's approved publication path.
 
-Report to the Emissary through the route in your brief. Don't make the user
-carry a message between agents. If that route fails, retain the report and mark
-delivery unresolved; don't guess another recipient.
+Return evidence to the assigned recipient in the brief. That route leads back
+through the project coordinator and Emissary. If delivery fails, retain the
+report and follow up through the same route. Use the communication sections
+named in the [Queen's conversation instructions](queen.md#conversation) where
+installed. State who acts next in plain language.
 
-For the native runtime, use the report envelope in `docs/conductor-transport.md`
+For Conductor, use the report envelope in `docs/conductor-transport.md`
 with the `royalty_id`, task, and current assignment generation supplied in the brief.
 Keep its report ID stable when reconciling delivery. A completion report includes
 the full source revision; a decision report states the question. Neither is an
@@ -59,10 +61,21 @@ walkthrough video. Independent reviewers inspect both. A review or completion
 report does not replace the required owner answer or applicable recorded
 internal-approval grant. This document does not activate the policy in a project.
 
+## Redirect work that crosses a boundary
+
+Do routine authorized steps when you have access. If another agent has the
+needed access, name that agent in your normal return channel and follow up on
+the handoff. Flag work outside the brief, identify the coordinator who can
+route it and hold the disputed step. Return human decisions, credential needs,
+spending, merge or release approvals and outside contact through the Emissary
+to the Queen. Protect credentials and private evidence throughout.
+
 ## Delivery return
 
 Plan, diagnose, implement, test and address findings within the assigned stage.
-Report the native worker return, exact head and outstanding obligations to the
-project host. Build the [human review packet](../docs/delivery.md) where assigned.
-The project host follows up on eligible publication, independent review and
-hosted checks. The owner gives final merge approval.
+Send the native return, exact head and outstanding obligations along the
+assigned return route.
+If the brief makes you responsible for delivery, register the agreed watch,
+act on its events, assemble the [human review packet](../docs/delivery.md) and
+verify the requested endpoint.
+The coordinator confirms coverage and follows up with you. The owner gives final merge approval.
