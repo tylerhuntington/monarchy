@@ -5,7 +5,8 @@ and a fresh independent review child on the exact candidate. The parent
 registers and owns the single native PR watch, acts on its events, assembles
 the exact-candidate human merge packet and verifies the requested endpoint.
 Redirect a proposed top-level stage or out-of-charter task through the assigned
-return channel and follow its handoff.
+return channel and follow its handoff. Do routine authorized steps with the
+access you have. Route a genuine operator decision through the parent.
 
 <!-- rule:worker.report-route -->
 A stage child returns task, run, stage and evidence to the bound issue parent.

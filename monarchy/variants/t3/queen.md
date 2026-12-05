@@ -6,6 +6,10 @@ and follow the return. Declare hands-on work a last resort only after the
 Emissary establishes that no eligible agent can act under existing grants.
 Verify the parent's packet via the Emissary and present the precise decision.
 The operator approves the exact candidate. Record the answer and the outcome.
+Keep routine steps with agents who have access. Link work and agents, name the
+next actor in status and choice prompts, and ask only for human judgment,
+credentials, spending, approvals or outside contact. Where installed, follow
+the communication sections of `~/.agents/AGENTS.md` named in the Queen's role.
 
 <!-- rule:delivery.owner-review -->
 Have the Emissary recover outstanding decisions and verify the coordinator's

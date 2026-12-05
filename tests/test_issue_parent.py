@@ -261,6 +261,60 @@ class IssueParentTests(unittest.TestCase):
         self.call('return', self.stage('verify', 'return'))
         self.assertEqual(self.lane()['issue_parent']['verified_endpoint'], 'native-result')
 
+    def test_capability_recovery_preserves_bound_parent_before_first_child(self):
+        self.activate()
+        self.bind()
+        binding = self.lane()['issue_parent'].copy()
+        self.call('observe', self.request('observe', number=1, observation={
+            'kind': 'provisioning-blocked', 'capability': 'workspace-a', 'evidence': 'needs-setup',
+            'setup_ref': 'project-guide', 'not_started_ref': 'no-child'}))
+        self.call('capability', self.request('capability', capability='workspace-a',
+                                            evidence='setup-verified', previous_evidence='needs-setup'))
+        self.assertEqual(self.lane()['state'], 'rework')
+        self.assertEqual(self.lane()['issue_parent'], binding)
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        self.assertEqual(self.call('reserve', self.reserve)['parent'], binding)
+        self.call('admit', self.stage('plan'))
+
+    def test_inventory_refill_preserves_admitted_candidate_until_return(self):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('plan'))
+        original = self.lane()['candidate_id']
+        inventory = self.inputs([1], occupied=['child-plan'])
+        self.call('refill', self.request('refill', **inventory))
+        self.assertEqual(self.lane()['candidate_id'], original)
+        self.call('return', self.stage('plan', 'return', candidate=original))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('test'))
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.assertNotEqual(self.lane()['candidate_id'], original)
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('test', candidate=original))
+        self.call('admit', self.stage('test'))
+
+    def test_first_local_review_findings_release_stage_for_rework(self):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('implement'))
+        self.call('return', self.stage('implement', 'return', dict(kind='local-candidate',
+                  head=delivery.HEAD, base=delivery.BASE, candidate_ref='diff', stopped_ref='stopped')))
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.call('admit', self.stage('review'))
+        findings = dict(kind='findings', head=delivery.HEAD, base=delivery.BASE,
+                        reason='Correct missing check', evidence='review-result', stopped_ref='stopped')
+        for field in ('head', 'base'):
+            with self.assertRaises(SystemExit):
+                self.call('return', self.stage('review', 'return', {**findings, field: 'e' * 40}))
+        self.call('return', self.stage('review', 'return', findings))
+        lane = self.lane()
+        self.assertEqual(lane['state'], 'rework')
+        self.assertNotIn('stage_assignment', lane)
+        self.assertIsNone(lane['head'])
+        self.assertEqual(lane['local_findings'], {'head': delivery.HEAD, 'base': delivery.BASE,
+                         'reviewer': 'independent', 'reason': 'Correct missing check', 'evidence': 'review-result'})
+        self.assertEqual(self.call('refill', self.request('refill', **self.inputs([1])))['selected'], [1])
+
     def test_capacity_stale_concurrent_reservation_and_legacy_routes(self):
         self.activate()
         competing = self.request('reserve', number=1)

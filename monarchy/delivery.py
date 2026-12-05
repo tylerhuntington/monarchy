@@ -520,7 +520,8 @@ class Delivery:
         original = {'kind': lane['kind'], 'number': lane['number']}
         if scope is not None and original not in scope:
             reason = 'outside-current-grant'
-        elif lane['state'] in CHARGED or lane.get('dispatch_operation') or lane.get('dispatch_session'):
+        elif (lane['state'] in CHARGED or lane.get('stage_assignment') or lane.get('dispatch_operation')
+              or lane.get('dispatch_session')):
             reason = 'settle-prior-grant-reservation'
         elif original['number'] not in inventory:
             reason = 'read-original-granted-item'
@@ -689,7 +690,11 @@ class Delivery:
             if lane['state'] == 'selected' and not reasons:
                 saved = self.candidate(project, lane['number'])
                 if saved['snapshot_digest'] != source['digest']:
-                    if lane.get('dispatch_operation') or lane.get('dispatch_session'):
+                    if lane.get('stage_assignment'):
+                        # Keep the admitted candidate through its child's return. Refill
+                        # must read the changed source before admitting the next stage.
+                        reasons.append('reconcile-admitted-source-change')
+                    elif lane.get('dispatch_operation') or lane.get('dispatch_session'):
                         reasons.append('reconcile-prepared-source-change')
                     elif not self._refresh_candidate(project, lane, snapshot, config, facts):
                         reasons.append('continuation-branch-changed')
@@ -932,6 +937,7 @@ class Delivery:
                 # source and grant rather than immediately retrying a historic reservation.
                 if (
                     lane['blocked_from'] == 'selected'
+                    and not lane.get('issue_parent')
                     and not lane['builders']
                     and not lane.get('watch_ref')
                 ):
@@ -1435,6 +1441,19 @@ class Delivery:
                 merge_ref=_text(obs['merge_ref'], 'observed merge'),
                 merge_commit=_sha(obs['merge_commit']),
             )
+        elif (kind == 'findings' and state == 'reviewing' and lane.get('local_candidate')
+              and lane.get('stage_assignment', {}).get('stage') == 'review'):
+            _fields(obs, ['kind', 'head', 'reason', 'evidence', 'stopped_ref'], ['base'])
+            assigned = lane['stage_assignment']
+            if (obs['head'] != assigned['head'] or obs.get('base', assigned['base']) != assigned['base']
+                    or any(lane['local_candidate'][k] != assigned[k] for k in ('head', 'base'))):
+                raise Conflict('local findings must match the candidate admitted for review')
+            self._settled(project, lane, obs['stopped_ref'])
+            reason = _text(obs['reason'], 'local review findings')
+            lane['local_findings'] = {'head': assigned['head'], 'base': assigned['base'],
+                                      'reviewer': assigned['thread'], 'reason': reason,
+                                      'evidence': _text(obs['evidence'], 'local review evidence')}
+            lane.update(state='rework', session=None, owner=req['host'], reason=reason)
         elif kind in {'changed-head', 'changed-base', 'checks-changed', 'findings'} and state in {
             'awaiting-review',
             'review-reserved',

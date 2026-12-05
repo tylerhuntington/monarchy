@@ -5,6 +5,8 @@ parent per eligible repository issue before authorized launch. Reconcile the
 same request on later scans. Redirect a proposed top-level thread per stage to
 the bound issue parent and verify acceptance. Stock T3 without the required
 evidence bridge holds the operation. Retain the reservation and name the gap.
+Return routine button presses to an agent with access. Flag work outside the
+charter through the coordinator, name its owner and follow up on acceptance.
 
 <!-- rule:delivery.supervision -->
 The coordinator confirms the parent and its single native PR watch. Record
