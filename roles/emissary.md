@@ -46,8 +46,11 @@ an expired lease, a quiet session, or an accepted cancel request as sole proof o
 quiescence. Reconcile ambiguous side effects before changing owners.
 
 Have the coordinator commission one fresh adversarial reviewer per PR round.
-Verify a nonauthor identity from a different model family, the authorized
+Verify the distinct nonauthor identity, applicable review tier, authorized route,
 checkout and the actual published head, target base and comparison merge base.
+Ordinary review may use the writer’s model family. Reserve a cross-family escalation
+for an operator request or a verified material change to a listed control. Record
+that control, its credible consequence and the escalation.
 The reviewer records independent observations before seeing earlier conclusions.
 The original writer handles fixes and disputes. Changed revisions need fresh
 review at the scope the repository requires. Escalate unresolved custody or

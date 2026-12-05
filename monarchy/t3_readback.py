@@ -32,6 +32,10 @@ def read_event(event):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
             channel.settimeout(2)
             channel.connect(os.fspath(SOCKET_PATH))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            channel.settimeout(remaining)
             channel.sendall(json.dumps({'version': 1, 'read_event': event}).encode() + b'\n')
             channel.shutdown(socket.SHUT_WR)
             raw = bytearray()

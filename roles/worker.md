@@ -24,8 +24,9 @@ Read the selected skill package and project instructions named in the brief.
 Check the package against its full archive digest before using it. A package
 provides context; it does not grant authority or replace the project's gates.
 
-For each PR review round, use one fresh adversarial nonauthor from a different
-model family. Verify access before checkout. Read the authorized requirements,
+For each PR review round, use one fresh adversarial reviewer with a distinct
+nonauthor identity. The ordinary reviewer may share the writer’s
+model family. Follow the selected review tier and authorized route. Verify access before checkout. Read the authorized requirements,
 repository rules, actual head, target base, merge base and revision-bound checks.
 Record independent observations before reading the PR narrative or past findings.
 Trace a real caller and a failure case. Give each material finding a severity,

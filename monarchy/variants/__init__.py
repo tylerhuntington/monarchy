@@ -27,7 +27,7 @@ def contract(profile):
         for role in ROLES:
             raw = (ROOT / (role + '.md')).read_bytes()
             text = raw.decode('utf-8')
-            if not text.startswith('<!-- rule:t3.issue-parent.' + role + ' -->\n') or len(raw) > 4096:
+            if not text.startswith('<!-- rule:t3.issue-parent.' + role + ' -->\n') or len(raw) > 5120:
                 raise OrdersError('invalid T3 standing order')
             rules[role] = hashlib.sha256(raw).hexdigest()
         if spec != {'id': 't3', 'version': 1, 'rules': rules}:

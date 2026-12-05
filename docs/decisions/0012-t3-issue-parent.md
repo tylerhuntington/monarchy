@@ -11,8 +11,8 @@ candidate, budget, review, PR and decision state in the existing delivery lane.
 The project coordinator writes it. The issue parent supervises its children and
 retains the watch, human merge packet and endpoint verification.
 
-The parent commissions one fresh adversarial nonauthor from a qualified
-different family. Host execution evidence binds the implementation and review
+The parent commissions one fresh adversarial reviewer with a distinct nonauthor
+identity. The checked change and operator authority determine the review tier. Host execution evidence binds the implementation and review
 to the candidate. The same implementation writer handles fixes and disputes.
 A council needs a separate operator request for the named item.
 

@@ -10,13 +10,20 @@ return channel and follow its handoff. Include the actual checkout directory,
 branch and full HEAD in the private return. Do routine authorized steps with the
 access you have. Route a genuine operator decision through the parent.
 
-Use one fresh adversarial nonauthor leaf per PR round. Match the actual writer
-family: GPT gets claude / claude-opus-5-5 at high effort; Claude gets codex /
-gpt-6.2-astra with reasoningEffort ultra and serviceTier priority. Another
-verified family gets Opus high only when distinct; flag the case to supervision.
-Hold mixed authorship or an unavailable or unauthorized route with the Manager
-or Emissary. Extra reviewers or a council need an explicit operator request
-for this PR or issue.
+Use one fresh adversarial nonauthor leaf per PR round. Tier 1 uses a distinct identity
+on included codex/gpt-6.2-astra with reasoningEffort ultra and serviceTier priority,
+including for Codex and Claude changes. Tier 2 requires an explicit operator request
+or a material change to security/privacy boundaries, authentication/credentials,
+destructive shared or durable operations, production deployment/infrastructure,
+financial transactions or irreversible public actions. Record the affected control,
+credible consequence and any agent escalation. GPT authors get claude/claude-opus-5-5
+at high effort, Claude authors get distinct Codex, and other or mixed authors need
+a verified distinct family and authorized route. Before every Claude launch verify
+included subscription, capacity and fresh account-wide weekly usage below 95%;
+exclude overage and paid fallback. Tier 3 councils require an explicit operator
+request naming this item. Confirm the review route under its grant. General worker
+defaults confer no review authority. Recheck included Codex terms by 2027-01-25
+or earlier if terms change. The coordinator routes holds to the recorded Emissary.
 Keep the first brief short and free of prior conclusions and builder identity.
 Before checkout verify the provider, inherited instructions, accessible folders
 and private material. Use authorized source or a redacted brief. Record first

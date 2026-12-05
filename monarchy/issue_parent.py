@@ -78,6 +78,7 @@ def bind(board, project, req, lane, binding, evidence):
         (native['thread'], binding['environment'], project, lane['number']),
     ).fetchone():
         raise Conflict('native parent already belongs to another issue')
+    t3_review.launch_route(native, binding['request_id'])
     endpoint = _text(native.get('endpoint'), 'requested endpoint')
     endpoint_state = native.get('endpoint_state')
     if (endpoint_state not in STATES['verify'] or binding.get('endpoint_state', endpoint_state) != endpoint_state
@@ -140,10 +141,13 @@ def _admit(board, project, req, lane, evidence, binding):
         assignment.update(head=native['head'], base=native['base'])
     if stage == 'review' and (native.get('fresh_review') is not True or session in lane['builders']):
         raise Conflict('review needs a fresh independent child')
+    if stage != 'review':
+        t3_review.launch_route(native, assignment['run'])
     writer = lane.get('implementation', {}).get('execution')
     if stage == 'implement':
         actual = t3_review.execution(native)
-        if writer and any(writer[k] != actual[k] for k in ('thread', 'task', 'actor', 'family')):
+        writer_fields = ('thread', 'task', 'actor', 'family', 'provider', 'model', 'settings')
+        if writer and any(writer[k] != actual[k] for k in writer_fields):
             raise Conflict('return fixes and disputes to the original implementation writer')
         lane['stage_provenance'] = actual
     if stage == 'review':
@@ -311,7 +315,7 @@ def _return(board, project, req, lane, evidence, binding):
         produced = {k: observation.get(k) for k in ('head', 'base', 'pr')}
         if native.get('produced_candidate') != produced:
             raise Conflict('host must bind the implementation run to its actual candidate')
-        lane['implementation'] = dict(execution=provenance, **produced)
+        lane['implementation'] = t3_review.implementation(lane.get('implementation'), produced, native, provenance)
     if observation.get('kind') == 'published':
         binding = lane['issue_parent']
         binding['watch_owner'] = binding['thread']
@@ -322,6 +326,9 @@ def _return(board, project, req, lane, evidence, binding):
     receipt = {'assignment': assignment, 'parent': binding['thread'], 'number': lane['number'],
                'event': req['event'], 'wake': req['wake'], 'observation': observation,
                'result_digest': native['result_digest']}
+    if stage == 'implement' and not terminal:
+        receipt['authorship_digest'] = digest(lane['implementation']['authorship'])
+        receipt['source_authorship'] = lane['implementation']['authorship']
     saved = board.db.execute(
         'UPDATE t3_stages SET returned=?, receipt=? WHERE environment=? AND task=? AND run=? '
         'AND thread=? AND returned IS NULL',

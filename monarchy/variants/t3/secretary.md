@@ -13,13 +13,20 @@ declaration of the step and its existing grant.
 Return routine button presses to an agent with access. Flag work outside the
 charter through the coordinator, name its owner and follow up on acceptance.
 
-Use one fresh adversarial nonauthor leaf per PR round. Match the actual writer
-family: GPT gets claude / claude-opus-5-5 at high effort; Claude gets codex /
-gpt-6.2-astra with reasoningEffort ultra and serviceTier priority. Another
-verified family gets Opus high only when distinct; flag the case to supervision.
-Hold mixed authorship or an unavailable or unauthorized route with the Manager
-or Emissary. Extra reviewers or a council need an explicit operator request
-for this PR or issue.
+Use one fresh adversarial nonauthor leaf per PR round. Tier 1 uses a distinct identity
+on included codex/gpt-6.2-astra with reasoningEffort ultra and serviceTier priority,
+including for Codex and Claude changes. Tier 2 requires an explicit operator request
+or a material change to security/privacy boundaries, authentication/credentials,
+destructive shared or durable operations, production deployment/infrastructure,
+financial transactions or irreversible public actions. Record the affected control,
+credible consequence and any agent escalation. GPT authors get claude/claude-opus-5-5
+at high effort, Claude authors get distinct Codex, and other or mixed authors need
+a verified distinct family and authorized route. Before every Claude launch verify
+included subscription, capacity and fresh account-wide weekly usage below 95%;
+exclude overage and paid fallback. Tier 3 councils require an explicit operator
+request naming this item. Confirm the review route under its grant. General worker
+defaults confer no review authority. Recheck included Codex terms by 2027-01-25
+or earlier if terms change. The coordinator routes holds to the recorded Emissary.
 
 <!-- rule:delivery.supervision -->
 The coordinator confirms the parent and its single native PR watch. Record

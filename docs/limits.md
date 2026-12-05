@@ -81,3 +81,14 @@ idle pulls and retained trial-review decisions. The wider
 This release does not implement its 24/7 scheduler, gallery/video pipeline, native
 owner sign-off boxes, or approval-bound merge coordination. Project adoption and
 native qualification must precede unattended use.
+
+## Journal upgrades and rollback
+
+Opening an existing journal with this toolkit upgrades its SQLite schema to
+version 11, including installations using unprofiled orders or Conductor.
+Before opening it, take a consistent SQLite online backup or stop all clients
+and back up the database and its journal files together. Rehearse the upgrade
+on a copy. For rollback, stop the clients, retain the upgraded journal separately
+and restore the pre-upgrade backup with the matching older toolkit. Reconcile
+work recorded after the backup before resuming dispatch. Older releases that
+support schema 8 cannot open schema 11.

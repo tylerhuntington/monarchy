@@ -19,6 +19,19 @@ from test_approval import source
 import test_delivery as delivery
 
 PROJECT = delivery.PROJECT
+ASTRA = ('gpt', 'codex', 'gpt-6.2-astra', {'reasoningEffort': 'ultra', 'serviceTier': 'priority'})
+OPUS = ('claude', 'claude', 'claude-opus-5-5', {'effort': 'high'})
+CONTROL = dict(kind='authentication-credentials', changed_control='credential redaction',
+               consequence='a stored log could expose a token', escalation_ref='supervised-change')
+
+
+def launch_route(provider, launch, family='gpt'):
+    route = dict(provider=provider, family=family, launch=launch, verified=True, account='included-account',
+                 receipt='checked-plan-' + launch, capacity=True, included=True, overage=False, paid_fallback=False)
+    if provider == 'claude':
+        route['weekly'] = dict(scope='account-wide-weekly', account=route['account'],
+                               fresh_for_launch=True, percent=94.9)
+    return route
 
 
 class IssueParentTests(unittest.TestCase):
@@ -96,9 +109,11 @@ class IssueParentTests(unittest.TestCase):
                 self.assertIn(included, text)
                 for instruction in ('one fresh adversarial nonauthor leaf', 'claude-opus-5-5',
                                     'gpt-6.2-astra', 'reasoningEffort ultra and serviceTier priority',
-                                    'explicit operator request'):
+                                    'Tier 1', 'Tier 2', 'Tier 3', 'below 95%', '2027-01-25', 'explicit operator request'):
                     self.assertIn(instruction, text)
                 self.assertNotIn(displaced, text)
+                self.assertNotIn('Match the actual writer family', text)
+                self.assertNotIn('with the Manager', text)
                 self.assertEqual(len(orders['rule_ids']), len(set(orders['rule_ids'])))
 
         secretary = ' '.join(self.cli('orders', 'secretary', '--project', PROJECT)['text'].split())
@@ -140,6 +155,8 @@ class IssueParentTests(unittest.TestCase):
                        'endpoint': 'staging', 'endpoint_state': 'merged', 'launch_authorized': True, 'config_pin': self.view['pin_id'],
                        'orders_sha256': self.view['orders']['worker']}
 
+        self.native['launch_route'] = launch_route('codex', self.parent['request_id'])
+
     def lane(self):
         return self.board.state(PROJECT)['lanes'][0]
 
@@ -169,27 +186,41 @@ class IssueParentTests(unittest.TestCase):
                 for key in ('why', 'change', 'impact', 'inspect', 'risk', 'decision'):
                     del child_result['packet'][key]
             native['result_digest'] = digest(child_result)
+        native['launch_route'] = launch_route('codex', ids['run'])
         if stage in {'implement', 'review'}:
             family, provider, model, settings = (
                 getattr(self, 'builder_profile', ('gpt', 'codex', 'gpt-6.2-astra', {})) if stage == 'implement'
-                else getattr(self, 'review_profile', ('claude', 'claude', 'claude-opus-5-5', {'effort': 'high'})))
+                else getattr(self, 'review_profile', ASTRA))
+            native['launch_route'] = launch_route(provider, ids['run'], family)
             native['execution_verified'] = True
             native['execution'] = dict(family=family, provider=provider, model=model, settings=settings,
                                        actor=ids['thread'], **{k: ids[k] for k in ('thread', 'task', 'run')})
         if stage == 'implement' and observation:
             native['produced_candidate'] = {k: observation.get(k) for k in ('pr', 'head', 'base')}
+            previous = self.lane().get('implementation', {}).get('authorship')
+            authors = previous['authors'] if previous else []
+            native['source_authorship'] = dict(candidate=native['produced_candidate'], complete=True,
+                  source_ref='source-' + ids['run'], previous_digest=digest(previous) if previous else None,
+                  authors=[*authors, *getattr(self, 'coauthors', []), native['execution']])
         if stage == 'review':
             lane = self.lane()
+            manifest = lane.get('implementation', {}).get('authorship', {})
             target = lane.get('local_candidate') or lane
             native['requested_review_route'] = {k: native['execution'][k] for k in ('provider', 'model', 'settings')}
             native.update(review_target=dict(repository=PROJECT, pr=None if lane.get('local_candidate') else lane['pr'],
                                head=target['head'], base=target['base'], merge_base=target['base'],
-                               authors=[lane['implementation']['execution']] if lane.get('implementation') else []),
+                               authors=manifest.get('authors', []), authorship_digest=digest(manifest)),
                           review_access_verified_before_checkout=True, review_checkout_verified=True,
                           independent_leaf_brief_verified=True, review_route_authorized=True,
                           supervision_ref='case-referred')
-            qualification = dict(target=native['review_target'], execution=native['execution'])
-            if lane.get('implementation', {}).get('execution', {}).get('family') not in {'gpt', 'claude'}:
+            control, request = getattr(self, 'control', None), getattr(self, 'owner_request', None)
+            tier = 2 if control or request else 1
+            native['review_classification'] = dict(target_digest=digest(native['review_target']), diff_ref='diff-checked',
+                                                    material_control=control, owner_request=request)
+            qualification = dict(target=native['review_target'], execution=native['execution'], tier=tier,
+                                 classification=native['review_classification'], launch_route=native['launch_route'])
+            families = {author['family'] for author in manifest.get('authors', [])}
+            if tier == 2 and families not in ({'gpt'}, {'claude'}):
                 qualification['supervision_ref'] = native['supervision_ref']
             gate = dict(issuer='gate-agent', contract='project-policy', transport='designated-check')
             native['review_result'] = dict(
@@ -421,6 +452,7 @@ class IssueParentTests(unittest.TestCase):
             self.builder_profile = (family, 'fixture', 'example-model', {})
             with self.assertRaises(SystemExit):
                 self.call('admit', self.stage('implement'))
+        self.control = CONTROL
         self.builder_profile = ('gemini', 'example-provider', 'gemini-example', {})
         self.call('admit', self.stage('implement'))
         pub = dict(kind='published', pr=12, head=delivery.HEAD, base=delivery.BASE,
@@ -430,6 +462,94 @@ class IssueParentTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call('admit', self.stage('review', supervision_ref=None))
         self.qualified_round()
+
+    def test_tier1_needs_included_codex_and_exact_diff_classification(self):
+        self.publish_for_review()
+        self.review_profile = OPUS
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review'))
+        self.review_profile = ASTRA
+        req = self.stage('review')
+        native = self.events[req['event']]['native']
+        route, facts = native['launch_route'], native['review_classification']
+        for change in ({'launch_route': None}, {'launch_route': dict(route, included=False)},
+                       {'launch_route': dict(route, launch='previous-run')},
+                       {'review_classification': None},
+                       {'review_classification': dict(facts, target_digest='another-pair')},
+                       {'review_classification': dict(facts, material_control=dict(CONTROL, kind='tracker'))},
+                       {'review_classification': dict(facts, material_control=dict(CONTROL, consequence=''))},
+                       {'review_classification': dict(facts, material_control=dict(CONTROL, escalation_ref=''))}):
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                self.call('admit', self.stage('review', **change))
+        self.qualified_round()
+        self.assertEqual(self.lane()['qualified_review']['qualification']['tier'], 1)
+
+    def test_material_tier2_requires_cross_family_and_prelaunch_claude_account(self):
+        self.control = CONTROL
+        self.publish_for_review()
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review'))
+        self.review_profile = OPUS
+        for action in ('admit', 'return'):
+            result = None if action == 'admit' else dict(kind='review-ready', packet=self.review(), stopped_ref='done')
+            req = self.stage('review', action, result)
+            native = self.events[req['event']]['native']
+            route = native['launch_route']
+            weekly = route['weekly']
+            bad = [dict(route, **change) for change in (
+                {'verified': False}, {'account': ''}, {'included': False}, {'receipt': ''}, {'capacity': False},
+                {'paid_fallback': True}, {'overage': True}, {'launch': 'old-run'}, {'weekly': None})]
+            bad += [dict(route, weekly=dict(weekly, **change)) for change in (
+                {'percent': 95}, {'percent': 100}, {'percent': True}, {'percent': -1}, {'percent': '50'},
+                {'fresh_for_launch': False}, {'account': 'other-account'}, {'scope': 'per-project'})]
+            for invalid in bad:
+                native['launch_route'] = invalid
+                with self.subTest(action=action, invalid=invalid), self.assertRaises(SystemExit):
+                    self.call(action, req)
+            native['launch_route'] = route
+            self.call(action, req)
+        qualification = self.lane()['qualified_review']['qualification']
+        self.assertEqual((qualification['tier'], qualification['classification']['material_control']), (2, CONTROL))
+
+    def test_named_escalation_and_council_authority(self):
+        self.builder_profile = OPUS
+        self.publish_for_review()
+        request = dict(kind='cross-family', repository=PROJECT, pr=12, owner_verified=True, ref='owner-request')
+        for invalid in (dict(request, kind='council'), dict(request, owner_verified=False),
+                        dict(request, pr=42), dict(request, issue=1), dict(request, kind='high-stakes')):
+            self.owner_request = invalid
+            with self.subTest(request=invalid), self.assertRaises(SystemExit):
+                self.call('admit', self.stage('review'))
+        self.owner_request = request
+        self.qualified_round()
+        self.assertEqual(self.lane()['qualified_review']['qualification']['tier'], 2)
+
+    def test_mixed_source_authors_need_distinct_authorized_tier2_route(self):
+        self.coauthors = [dict(actor='prior-author', task='prior-task', run='prior-run', thread='prior-thread',
+                               family='claude', provider='claude', model='claude-opus-5-5', settings={'effort': 'high'})]
+        self.publish_for_review()
+        self.control = CONTROL
+        for route in (ASTRA, OPUS):
+            self.review_profile = route
+            with self.assertRaises(SystemExit):
+                self.call('admit', self.stage('review'))
+        self.review_profile = ('example', 'example', 'example-review', {'effort': 'high'})
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', supervision_ref=None))
+        self.qualified_round()
+
+    def test_claude_parent_and_nonreview_child_need_launch_account_readback(self):
+        self.activate()
+        parent_route = launch_route('claude', self.parent['request_id'], 'claude')
+        self.native['launch_route'] = dict(parent_route, capacity=False)
+        with self.assertRaises(SystemExit):
+            self.bind()
+        self.native['launch_route'] = parent_route
+        self.bind()
+        route = launch_route('claude', 'run-plan', 'claude')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('plan', launch_route=dict(route, weekly=None)))
+        self.call('admit', self.stage('plan', launch_route=route))
 
     def test_review_credit_requires_native_provenance_first_observations_and_issuer(self):
         self.publish_for_review()
@@ -442,7 +562,7 @@ class IssueParentTests(unittest.TestCase):
             wrong = [
                 {'execution': None}, {'execution_verified': False},
                 {'execution': dict(actual, actor='child-implement')},
-                {'execution': dict(actual, provider='codex')},
+                {'execution': dict(actual, provider='wrong-provider')},
                 {'execution': dict(actual, family='gpt', model='gpt-6.2-sol', provider='codex')},
                 {'execution': dict(actual, settings={'effort': 'medium'})},
                 {'execution': dict(actual, model='claude-sonnet-4-5')},
@@ -503,23 +623,68 @@ class IssueParentTests(unittest.TestCase):
             self.call('admit', self.stage('implement', attempt='-replacement'))
         with self.assertRaises(SystemExit):
             self.call('admit', self.stage('implement'))
+        self.builder_profile = ('gpt', 'codex', 'gpt-6.2-sol', {})
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('implement', continued_run='fresh-writer-run'))
+        del self.builder_profile
         self.call('admit', self.stage('implement', continued_run='fresh-writer-run'))
         new_head = 'e' * 40
-        self.call('return', self.stage('implement', 'return', dict(publication, head=new_head),
-                                      continued_run='fresh-writer-run'))
+        repair = self.stage('implement', 'return', dict(publication, head=new_head), continued_run='fresh-writer-run')
+        proof = self.events[repair['event']]['native']
+        original = proof['source_authorship']
+        for invalid in (None, dict(original, authors=original['authors'][1:]), dict(original, complete=False),
+                        dict(original, previous_digest='stale-chain'), dict(original, source_ref=''),
+                        dict(original, candidate=dict(original['candidate'], head=delivery.HEAD))):
+            with self.subTest(invalid=invalid), self.assertRaises(SystemExit):
+                proof['source_authorship'] = invalid
+                self.call('return', repair)
+        proof['source_authorship'] = original
+        self.call('return', repair)
+        self.assertEqual([a['run'] for a in self.lane()['implementation']['authorship']['authors']],
+                         ['run-implement', 'fresh-writer-run'])
         self.call('refill', self.request('refill', **self.inputs([1, 2])))
         with self.assertRaises(SystemExit):
             self.call('admit', self.stage('review', head=new_head))
-        self.call('admit', self.stage('review', attempt='-next', head=new_head))
+        self.control = CONTROL
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', attempt='-next', head=new_head))
+        self.review_profile = OPUS
+
+        def check_complete(action, observation=None):
+            req = self.stage('review', action, observation, attempt='-next', head=new_head)
+            native = self.events[req['event']]['native']
+            target = native['review_target']
+            for change in (dict(authors=target['authors'][1:]), dict(authorship_digest='stale')):
+                native['review_target'] = dict(target, **change)
+                with self.assertRaises(SystemExit):
+                    self.call(action, req)
+            native['review_target'] = target
+            self.call(action, req)
+        check_complete('admit')
         packet = self.review()
         packet.update(reviewer='independent-next', published_head=new_head, review_head=new_head)
         packet['checks'][0]['source_revision'] = new_head
         packet['visuals']['candidate']['revision'] = new_head
-        self.call('return', self.stage('review', 'return', dict(kind='review-ready', packet=packet,
-                                       stopped_ref='stopped'), attempt='-next', head=new_head))
+        check_complete('return', dict(kind='review-ready', packet=packet, stopped_ref='stopped'))
         approved = self.records.get_decision(self.lane()['decision_id'])['payload']
+        qualification = self.lane()['qualified_review']['qualification']
+        self.assertEqual(qualification['tier'], 2)
+        self.assertNotIn('supervision_ref', qualification)
+        receipts = [r for r in self.cli('delivery', 'state', PROJECT)['stage_returns'] if 'source_authorship' in r]
+        self.assertEqual(len(receipts), 2)
+        self.assertEqual(receipts[1]['source_authorship']['previous_digest'], receipts[0]['authorship_digest'])
+        self.assertEqual(qualification['target']['authorship_digest'], receipts[1]['authorship_digest'])
         self.assertEqual(approved['head'], new_head)
         self.assertEqual(approved['review_event'], self.lane()['qualified_review']['event'])
+        self.assertEqual(approved['review_digest'], digest(self.lane()['qualified_review']))
+        # Recover an inconsistent historical journal; the public decision path must hold.
+        lane = self.lane()
+        lane['implementation']['authorship']['authors'].pop(0)
+        self.board._save(PROJECT, lane)
+        answer = self.root / 'approval.json'
+        answer.write_text('{"accept":true}')
+        with self.assertRaises(SystemExit):
+            self.cli('answer', lane['decision_id'], str(answer), '--revision', '1', '--owner-message', 'human')
 
     def test_superseded_reviewer_settles_original_pair_without_review_credit(self):
         self.activate()
@@ -686,6 +851,97 @@ class IssueParentTests(unittest.TestCase):
             self.cli(*pin)
             self.assertEqual(self.prefs.installation_profile()['id'], 't3')
 
+    def legacy_observe(self, kind, **data):
+        lane = self.lane()
+        if lane.get('assignment'):
+            data['assignment'] = lane['assignment']
+        if lane.get('cycle'):
+            data['cycle'] = lane['cycle']
+        return self.call('observe', self.request('observe', number=1, observation=dict(kind=kind, **data)))
+
+    def legacy_publish(self, pr=12):
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.legacy_observe('started', session='legacy-writer', native_ref='work', grant=self.grant['grant_id'])
+        self.legacy_observe('published', pr=pr, head=delivery.HEAD, base=delivery.BASE,
+                            stopped_ref='writer-stopped', watch_ref='watch', head_branch='work/item-1',
+                            head_repository=PROJECT)
+
+    @contextlib.contextmanager
+    def legacy_transition(self):
+        delivery.DeliveryTests.activate(self)
+        args = ['--owner-repo', str(self.root), '--owner-commit', 'a'*40, '--runtime-profile', 't3']
+        with patch('monarchy.__main__.sources', return_value=(self.owner, None)), patch(
+                'monarchy.__main__._git', side_effect=lambda root, *args: b'' if 'status' in args else b'a'*40):
+            for box in self.cli('config', 'founding', *args)['decisions']:
+                self.records.answer_decision(box['decision_id'], {'accept': True}, expected_revision=1,
+                                             owner_message='approved-proposal')
+            yield ['config', 'pin', *args, '--owner-message', 'approved-selection']
+
+    def test_profile_switch_preserves_published_review_human_and_endpoint_recovery(self):
+        with self.legacy_transition() as pin:
+            def held(state):
+                self.assertEqual(self.lane()['state'], state)
+                with self.assertRaises(SystemExit):
+                    self.cli(*pin)
+                self.assertIsNone(self.prefs.installation_profile())
+
+            self.legacy_publish()
+            held('awaiting-review')
+            self.call('refill', self.request('refill', **self.inputs([1])))
+            held('review-reserved')
+            self.legacy_observe('started', session='independent', native_ref='review-work')
+            self.legacy_observe('review-ready', packet=self.review(), stopped_ref='review-stopped')
+            held('human-review')
+            approval = self.root / 'answer.json'
+            approval.write_text('{"accept":true}')
+            self.cli('answer', self.lane()['decision_id'], str(approval), '--revision', '1', '--owner-message', 'human')
+            self.legacy_observe('merged', pr=12, approved_head=delivery.HEAD, approved_base=delivery.BASE,
+                                merge_commit='c'*40, merge_ref='merge-readback')
+            held('merged')
+            endpoint = dict(pr=12, head=delivery.HEAD, base=delivery.BASE, merge_commit='c'*40,
+                            endpoint='requested-staging', evidence='observed-release')
+            with self.assertRaises(SystemExit):
+                self.legacy_observe('endpoint-settled', **dict(endpoint, merge_commit='e'*40))
+            self.legacy_observe('endpoint-settled', **endpoint)
+            self.cli(*pin)
+            self.assertEqual(self.prefs.installation_profile()['id'], 't3')
+
+    def test_closed_cycle_archives_release_switch_but_pending_reports_hold(self):
+        with self.legacy_transition() as pin:
+            self.legacy_publish()
+            self.legacy_observe('closed-without-merge', pr=12, head=delivery.HEAD,
+                                base=delivery.BASE, closed_ref='closed')
+            self.legacy_observe('reopen-issue', pr=12, grant=self.grant['grant_id'],
+                                closed_ref='closed', issue_ref='reopened', authorization_ref='continue')
+            archive = self.records.get_event(self.lane()['prior_cycle'])
+            self.assertTrue(archive['processed_at'])
+            self.legacy_publish(pr=13)
+            self.legacy_observe('closed-without-merge', pr=13, head=delivery.HEAD,
+                                base=delivery.BASE, closed_ref='closed-again')
+            # Historical archive rows predate the processed timestamp.
+            self.records._connection.execute('UPDATE events SET processed_at=NULL WHERE event_id=?',
+                                             (archive['event_id'],))
+            self.records.create_task('other-task', PROJECT, 'worker')
+            self.records.record_event('pending-report', 'other-task', 1, 'worker', 'report', {'summary': 'done'})
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            claim = self.records.claim_events('worker', 'other-task')
+            self.records.ack_events(claim['claim_id'], 'worker', ['pending-report'])
+            self.cli(*pin)
+            self.assertEqual(self.prefs.installation_profile()['id'], 't3')
+            self.assertEqual(self.records.get_event(archive['event_id'])['payload']['pr'], 12)
+
+    def test_unavailable_readback_rolls_back_board_and_custody(self):
+        self.activate()
+        self.bind()
+        req = self.stage('implement')
+        before = self.cli('delivery', 'state', PROJECT)
+        with patch('monarchy.t3_readback.read_event', side_effect=ConfigError('readback timed out')):
+            with self.assertRaises(SystemExit):
+                self.call('admit', req)
+        self.assertEqual(self.cli('delivery', 'state', PROJECT), before)
+        self.call('admit', req)
+
     def test_runtime_selection_from_normal_config_commands(self):
         args = ['--owner-repo', str(self.root), '--owner-commit', 'a'*40, '--runtime-profile', 't3']
         with patch('monarchy.__main__.sources', return_value=(self.owner, None)), patch(
@@ -725,6 +981,9 @@ class HostReadbackTests(unittest.TestCase):
             self.assertEqual(t3_readback.read_event('sample'), {'event': 'sample'})
             self.assertEqual(json.loads(channel.sendall.call_args.args[0]),
                              {'version': 1, 'read_event': 'sample'})
+            channel.recv.side_effect = TimeoutError()
+            with self.assertRaises(ConfigError):
+                t3_readback.read_event('event-timeout')
             for chunks in ([b'x' * 4096] * 8 + [b'x'], [b'{"a":1,"a":2}', b''], [b'null', b'']):
                 channel.recv.side_effect = chunks
                 with self.assertRaises(ConfigError):

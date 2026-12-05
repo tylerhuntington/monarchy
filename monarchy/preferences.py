@@ -247,12 +247,16 @@ class Preferences:
                     SELECT 1 FROM operations WHERE state IN ('prepared','in_flight','unknown')
                     UNION ALL SELECT 1 FROM dispatch_reservations WHERE state='held'
                     UNION ALL SELECT 1 FROM events WHERE processed_at IS NULL
+                        AND NOT (kind='delivery.closed-cycle' AND task_id IN (?,?)
+                                 AND event_id GLOB 'delivery.cycle.*')
                     UNION ALL SELECT 1 FROM delivery_lanes WHERE
-                        json_extract(data,'$.state') IN ('running','reviewing','uncertain')
+                        NOT (coalesce(json_extract(data,'$.state'),'')='closed' OR
+                             (coalesce(json_extract(data,'$.state'),'') IN ('merged','externally-merged')
+                              AND json_extract(data,'$.endpoint_receipt') IS NOT NULL))
                         OR json_extract(data,'$.dispatch_operation') IS NOT NULL
                     LIMIT 1
-                """).fetchone():
-                    raise Conflict('settle outstanding Conductor operations, returns and custody before selecting T3')
+                """, system_task_ids('delivery')).fetchone():
+                    raise Conflict('settle Conductor operations, returns, delivery lanes and requested endpoints before selecting T3')
             self._effective_candidate(owner, project, selection)
             self._approved(config)
             review = self._pin_review(owner, project, config, selection)

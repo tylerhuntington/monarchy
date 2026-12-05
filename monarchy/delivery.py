@@ -1360,10 +1360,11 @@ class Delivery:
             authority = _text(obs['authorization_ref'], 'authorized continuation')
             archive_id = 'delivery.cycle.' + digest([project, number, req['event']])
             task = self.records._system_task('delivery', 'delivery-review')
+            now = _now()
             self.db.execute(
-                "INSERT INTO events(event_id,task_id,generation,actor,kind,payload,created_at)"
-                " VALUES(?,?,1,?,'delivery.closed-cycle',?,?)",
-                (archive_id, task, self.records.get_task(task)['owner'], _payload(lane), _now()),
+                "INSERT INTO events(event_id,task_id,generation,actor,kind,payload,created_at,processed_at,processed_by)"
+                " VALUES(?,?,1,?,'delivery.closed-cycle',?,?,?,?)",
+                (archive_id, task, self.records.get_task(task)['owner'], _payload(lane), now, now, req['host']),
             )
             for key in (
                 'closed_ref',
@@ -1421,6 +1422,16 @@ class Delivery:
                 merge_ref=_text(obs['merge_ref'], 'native merge receipt'),
                 merge_commit=_sha(obs['merge_commit']),
             )
+        elif kind == 'endpoint-settled' and state in {'merged', 'externally-merged'}:
+            # Unprofiled delivery has no native endpoint child. Its recorded
+            # coordinator verifies the requested endpoint under the original grant.
+            _fields(obs, ['kind', 'pr', 'head', 'base', 'merge_commit', 'endpoint', 'evidence'])
+            _text(obs['endpoint'], 'requested endpoint')
+            _text(obs['evidence'], 'endpoint verification evidence')
+            if (lane.get('endpoint_receipt') or _number(obs['pr']) != lane['pr']
+                    or any(obs[k] != lane[k] for k in ('head', 'base', 'merge_commit'))):
+                raise Conflict('endpoint settlement requires the outstanding merged candidate')
+            lane['endpoint_receipt'] = dict(obs, event=req['event'])
         elif kind == 'merged' and state == 'human-review':
             _fields(obs, ['kind', 'pr', 'approved_head', 'approved_base', 'merge_ref', 'merge_commit'])
             decision = self.records.get_decision(lane['decision_id'])

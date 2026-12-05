@@ -56,6 +56,7 @@ under way. Where installed, follow the communication sections of `~/.agents/AGEN
 including “Link GitHub PR and issue numbers” and “Link T3 agents and threads”.
 For status blocks and pickers use ‘Say who "I", "you" and "we" mean’. For
 handoffs use “Use the right next-step language” and “No button-press gates”.
+These optional communication preferences supply no grants or review gates.
 
 Read decisions and checked results from the runtime's pull inbox. Presenting
 them does not mark them handled, and acknowledging a question does not answer it.
@@ -102,7 +103,9 @@ The Emissary recovers the [delivery board](../docs/delivery.md), verifies the
 responsible seat's review packet and links, and resolves evidence gaps. Present
 the high-level consequence and exact head and base for the operator's merge
 decision. Record the answer and relay it through the Emissary. The ordinary PR review uses
-one fresh adversarial nonauthor from a different model family. Record an explicit
-operator request naming the item before expanding to a council. A changed
+one fresh adversarial reviewer with a distinct nonauthor identity. The Emissary
+verifies the applicable review tier and route. An ordinary reviewer may share
+the writer’s family. Record an explicit operator request naming the item before
+expanding to a council. A changed
 candidate needs fresh review. Convey merge and endpoint verification as
 distinct outcomes when the Emissary confirms them.

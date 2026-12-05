@@ -49,6 +49,7 @@ Include `number` (the lane's original tracked number) and an `observation` objec
 | `reopen-issue` | For a still-open issue whose prior PR closed without merging, supply the old `pr` and `closed_ref`, actual current `grant`, native `issue_ref` and `authorization_ref` for continued work. Refill checks current eligibility. The old closure and custody remain available at `prior_cycle`. Bind subsequent observations with `cycle` and normal task metadata with `delivery_cycle`, both set to the returned lane's new cycle. A replacement PR has a distinct identity. |
 | `settled-old-grant` | For a reserved worker or reviewer whose previous grant changed, supply `previous_grant`, `current_grant` and the verified `not_started_ref`. Settle the actual operation and lease first. Refill can then rebind within the renewed scope. |
 | `external-merge` | After observing a merge without a matching prior owner approval, record actual `pr`, `head`, `base`, `merge_ref`, `merge_commit` and `stopped_ref` when charged. Report the external merge and missing approval to the owner. |
+| `endpoint-settled` | On the portable board, after a recorded merge or external merge, the owning coordinator verifies the requested endpoint. Send `delivery observe FILE` with the exact `pr`, `head`, `base`, `merge_commit`, original `endpoint` and checked `evidence`. If the requested endpoint was the merge, cite that readback. Historical merged lanes can use the same command. T3-bound issues use the direct verification child. |
 | `merged` | After explicit owner approval, read back the actual `pr`, `approved_head`, `approved_base`, `merge_commit` and `merge_ref`. |
 
 Grant renewal rebinds a settled lane only when the new grant covers the original item and the host reads it in the current inventory. The lane retains its previous grant ID. A scope exclusion or remaining reservation has a durable `grant_hold` with reason, owner and wake. Running and uncertain workers keep their custody. Reconcile the original native outcome first. Newly bound reviewers include `metadata.delivery_grant` and writers carry the new grant in their normal backlog binding. After reopening an issue or renewing its grant, include the current `grant` in its native `started` observation.
@@ -59,7 +60,7 @@ Settle real worker operations and release writer reservations with the normal ba
 
 ### Prepare a human decision
 
-Commission one fresh adversarial nonauthor from a different model family on
+Commission one fresh adversarial reviewer with a distinct nonauthor identity on
 the actual published head and base. The original writer handles findings.
 Follow the repository's review scope and gate contract. The selected T3 profile
 specifies [review routing and evidence](t3.md#one-adversarial-reviewer).
