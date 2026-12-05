@@ -3,7 +3,7 @@ from .delivery import _fields, _number, _text
 from .orders import render
 from .preferences import Preferences, accepted, digest
 from .records import Conflict, _payload, owner_answered
-from . import t3_readback
+from . import t3_readback, t3_review
 
 # The existing delivery lane owns capacity, source, PR, grant and decision.
 # Native stage receipts supply immutable ancestry alongside that evolving state.
@@ -140,12 +140,21 @@ def _admit(board, project, req, lane, evidence, binding):
         assignment.update(head=native['head'], base=native['base'])
     if stage == 'review' and (native.get('fresh_review') is not True or session in lane['builders']):
         raise Conflict('review needs a fresh independent child')
+    writer = lane.get('implementation', {}).get('execution')
+    if stage == 'implement':
+        actual = t3_review.execution(native)
+        if writer and any(writer[k] != actual[k] for k in ('thread', 'task', 'actor', 'family')):
+            raise Conflict('return fixes and disputes to the original implementation writer')
+        lane['stage_provenance'] = actual
+    if stage == 'review':
+        lane['stage_provenance'] = t3_review.review(lane, native)
     if stage in {'implement', 'ship'} and native.get('isolated_writer') is not True:
         raise Conflict('writing stages require verified isolated writer custody')
     if stage == 'ship' and lane['state'] == 'human-review':
         decision = board.records.get_decision(lane['decision_id'])
         expected = {'head': lane['head'], 'base': lane['base'], 'pr': lane['pr'],
                     'project': project, 'packet_digest': digest(lane['packet']), 'kind': 'delivery.human-merge'}
+        expected['review_digest'] = t3_review.decision_digest(lane, lane['packet'])
         if (not owner_answered(decision) or not accepted(decision['answer'])
                 or any(decision['payload'].get(k) != v for k, v in expected.items())):
             raise Conflict('shipping the merge needs exact-candidate owner approval')
@@ -154,13 +163,16 @@ def _admit(board, project, req, lane, evidence, binding):
         if (binding['endpoint_state'] != lane['state'] or binding.get('verified_candidate') == current
                 or native.get('merge_commit') != lane.get('merge_commit')):
             raise Conflict('verification requires the outstanding endpoint and candidate')
-    # Unique identities remain consumed after return. A repeated event reuses
-    # its receipt at the board boundary before reaching this insert.
-    if board.db.execute(
-        'SELECT 1 FROM t3_stages WHERE environment=? AND (task=? OR run=? OR thread=?) LIMIT 1',
-        (binding['environment'], assignment['task'], assignment['run'], session),
-    ).fetchone():
-        raise Conflict('stage requires a fresh delegated child, task and run')
+    # Every run is unique. Only the accepted writer can continue its original task.
+    prior = board.db.execute(
+        'SELECT run,thread,task,stage,project,number,returned FROM t3_stages '
+        'WHERE environment=? AND (task=? OR run=? OR thread=?)',
+        (binding['environment'], assignment['task'], assignment['run'], session))
+    for row in prior:
+        if (stage != 'implement' or not writer or not row['returned'] or row['run'] == assignment['run']
+                or (row['stage'], row['task'], row['thread'], row['project'], row['number'])
+                != (stage, assignment['task'], session, project, lane['number'])):
+            raise Conflict('only the original writer may resume its settled task in a fresh run')
     board.db.execute('INSERT INTO t3_stages(environment,task,run,thread,project,number,stage,admitted) '
                      'VALUES(?,?,?,?,?,?,?,?)',
                      (binding['environment'], assignment['task'], assignment['run'], session,
@@ -250,6 +262,23 @@ def _return(board, project, req, lane, evidence, binding):
             raise Conflict('successful return requires a completed native run')
         if stage in {'review', 'ship', 'verify'}:
             _verify_candidate(lane, native)
+        if stage == 'ship' and observation.get('kind') == 'merged':
+            if lane['state'] != 'human-review':
+                raise Conflict('merge requires an exact-candidate human decision')
+            decision = board.records.get_decision(lane['decision_id'])
+            if decision['payload'].get('review_digest') != t3_review.decision_digest(lane, lane['packet']):
+                raise Conflict('merge receipt requires the approved qualified review')
+        if stage == 'implement' and t3_review.execution(native) != lane.get('stage_provenance'):
+            raise Conflict('implementation execution changed since admission')
+        if stage == 'review':
+            qualification = t3_review.review(lane, native)
+            if qualification != lane.get('stage_provenance'):
+                raise Conflict('review provenance changed since admission')
+            result = t3_review.completed_review(qualification, native, observation)
+            if observation.get('kind') == 'review-ready':
+                lane['qualified_review'] = dict(event=req['event'], qualification=qualification, result=result,
+                                                packet_digest=digest(observation['packet']))
+                board._save(project, lane)  # _observe reads this inside the same transaction.
     _check_return_receipts(project, lane, binding, assignment, observation, evidence, native)
     if terminal:
         _settle_terminal(board, project, req, lane, assignment, observation, native)
@@ -277,6 +306,12 @@ def _return(board, project, req, lane, evidence, binding):
                 raise Conflict('endpoint readback differs from the requested merged candidate')
             binding['verified_candidate'] = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
             binding['verified_endpoint'] = observation['evidence']
+    provenance = lane.pop('stage_provenance', None)
+    if stage == 'implement' and not terminal:
+        produced = {k: observation.get(k) for k in ('head', 'base', 'pr')}
+        if native.get('produced_candidate') != produced:
+            raise Conflict('host must bind the implementation run to its actual candidate')
+        lane['implementation'] = dict(execution=provenance, **produced)
     if observation.get('kind') == 'published':
         binding = lane['issue_parent']
         binding['watch_owner'] = binding['thread']

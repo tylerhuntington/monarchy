@@ -9,6 +9,16 @@ hands-on work a last resort only after that route establishes that no eligible
 agent can act, and only within existing grants. Where installed, follow the
 communication sections of `~/.agents/AGENTS.md` named in the Queen's role.
 
+Use one fresh adversarial nonauthor leaf per PR round. Match the actual writer
+family: GPT gets claude / claude-opus-5-5 at high effort; Claude gets codex /
+gpt-6.2-astra with reasoningEffort ultra and serviceTier priority. Another
+verified family gets Opus high only when distinct; flag the case to supervision.
+Hold mixed authorship or an unavailable or unauthorized route with the Manager
+or Emissary. Extra reviewers or a council need an explicit operator request
+for this PR or issue.
+The Emissary verifies this route and returns the outcome. Present the operator's
+exact-candidate decision and record it.
+
 <!-- rule:delivery.owner-review -->
 The issue parent owns the single watch, acts on PR events, assembles the merge
 packet and follows the requested endpoint. The coordinator records receipts

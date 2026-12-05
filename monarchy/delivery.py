@@ -1375,6 +1375,8 @@ class Delivery:
                 'grant_hold',
                 'identity_conflict',
                 'prepublication_review',
+                'implementation',
+                'qualified_review',
                 'local_candidate',
             ):
                 lane.pop(key, None)
@@ -1541,6 +1543,11 @@ class Delivery:
             'question': packet['decision'],
             'generation': 1,
         }
+        if lane.get('issue_parent'):
+            from .t3_review import decision_digest
+            decision.update(review_digest=decision_digest(lane, packet),
+                            review_event=lane['qualified_review']['event'],
+                            merge_base=lane['qualified_review']['qualification']['target']['merge_base'])
         if clarifies:
             decision.update(clarifies=clarifies, clarification_ref=host_ref)
         self.db.execute(
@@ -1557,6 +1564,7 @@ class Delivery:
             "UPDATE decisions SET state='superseded' WHERE decision_id=? AND state='pending'",
             (lane.pop('decision_id'),),
         )
+        lane.pop('qualified_review', None)
         del lane['packet']
 
     def _transfer(self, project, req):

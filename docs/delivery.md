@@ -59,6 +59,11 @@ Settle real worker operations and release writer reservations with the normal ba
 
 ### Prepare a human decision
 
+Commission one fresh adversarial nonauthor from a different model family on
+the actual published head and base. The original writer handles findings.
+Follow the repository's review scope and gate contract. The selected T3 profile
+specifies [review routing and evidence](t3.md#one-adversarial-reviewer).
+
 The review packet has plain-language `why`, `change`, `impact`, `inspect`, `risk` and a specific `decision`. Link actual evidence with `host_ref` and `review_ref`. Record `pull_request`, `head_repository`, `head_branch`, `published_head`, `base_head`, `review_head`, the independent `reviewer`, `unresolved_findings: []`, `draft: false` and `mergeable: true`. Each `checks` entry includes `name`, `repository`, `source_revision`, `status: "completed"` and `conclusion: "success"`. Match the configured `project.required_checks` with the effective hosted branch protection and rulesets. A native head repository or branch that conflicts with the assigned branch holds the lane through narrower inventories and review. Confirm the actual PR identity on a fresh read before resuming.
 
 For human review when `project.required_checks` is empty, retain `checks: []` and supply `check_policy`. It includes `repository`, `pull_request`, `head`, `base`, `complete: true`, `hosted_required: []` and `hosted_policy_ref`, the evidence that the effective hosted branch and ruleset policy requires zero checks. Include the exact revision's repository instructions as `local_policy_ref`, the nonempty list of repository-required check names as `local_required` and every green result in `local_runs`. Each entry has the same five check fields above, plus the independent reviewer's session in `verifier` and a `ref` to commands, output and exit status for that candidate. A failed or incomplete lookup leaves requirements unknown and the packet waiting. This evidence path opens a human decision. Delegated approval continues to require configured hosted checks.

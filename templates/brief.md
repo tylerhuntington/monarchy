@@ -15,7 +15,9 @@ Rendered role orders text/location, SHA-256 and rule IDs:
 Founding profile and timezone confirmation references:
 Project instructions and required checks:
 Reserved actions and open decisions:
-Known source, decisions, and useful evidence:
+Authorized source or redacted brief and revision-bound checks:
+For a review, include full head, target base, merge base, scope and repository rules.
+Keep builder identity, narrative and earlier findings out of the first pass.
 Report destination and next check:
 
 This brief carries existing authority. It does not grant new permissions merely

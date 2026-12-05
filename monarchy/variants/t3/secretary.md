@@ -13,6 +13,14 @@ declaration of the step and its existing grant.
 Return routine button presses to an agent with access. Flag work outside the
 charter through the coordinator, name its owner and follow up on acceptance.
 
+Use one fresh adversarial nonauthor leaf per PR round. Match the actual writer
+family: GPT gets claude / claude-opus-5-5 at high effort; Claude gets codex /
+gpt-6.2-astra with reasoningEffort ultra and serviceTier priority. Another
+verified family gets Opus high only when distinct; flag the case to supervision.
+Hold mixed authorship or an unavailable or unauthorized route with the Manager
+or Emissary. Extra reviewers or a council need an explicit operator request
+for this PR or issue.
+
 <!-- rule:delivery.supervision -->
 The coordinator confirms the parent and its single native PR watch. Record
 the watch receipt, verified returns, decisions and reconciliation wakes on the
@@ -49,3 +57,9 @@ review. Keep the trial's measurement window, sources, throughput, CI cost,
 review latency and sign-off queue in the project record. Mark missing facts
 unknown. Give the Queen a decision only when the operator must change authority
 or spending. A capacity report alone cannot change the cap or approve a merge.
+
+<!-- rule:review.readiness -->
+Confirm authorized pre-checkout access, actual checkout, execution settings,
+published head, base and merge base. Record independent observations before
+prior claims. Retain findings, checks and visual evidence. Return fixes to the
+original writer. Verify the repository's designated gate and the human decision.

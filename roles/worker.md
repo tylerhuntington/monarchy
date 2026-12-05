@@ -24,9 +24,15 @@ Read the selected skill package and project instructions named in the brief.
 Check the package against its full archive digest before using it. A package
 provides context; it does not grant authority or replace the project's gates.
 
-A Review assignment is independent: read the requirements, exact source, diff,
-and evidence yourself. Report concrete defects and acceptance gaps. A changed
-source needs review of the changed source.
+For each PR review round, use one fresh adversarial nonauthor from a different
+model family. Verify access before checkout. Read the authorized requirements,
+repository rules, actual head, target base, merge base and revision-bound checks.
+Record independent observations before reading the PR narrative or past findings.
+Trace a real caller and a failure case. Give each material finding a severity,
+pinned location, trigger, expected and observed result, impact and evidence.
+Name coverage gaps. The original writer fixes or disputes each finding with
+evidence. A changed head gets a fresh review task. Check the integrated result
+when the base moves. Honor the repository's full-review and gate requirements.
 
 ## Report
 

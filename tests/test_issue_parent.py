@@ -94,6 +94,10 @@ class IssueParentTests(unittest.TestCase):
             text = ' '.join(orders['text'].split())
             with self.subTest(role=role):
                 self.assertIn(included, text)
+                for instruction in ('one fresh adversarial nonauthor leaf', 'claude-opus-5-5',
+                                    'gpt-6.2-astra', 'reasoningEffort ultra and serviceTier priority',
+                                    'explicit operator request'):
+                    self.assertIn(instruction, text)
                 self.assertNotIn(displaced, text)
                 self.assertEqual(len(orders['rule_ids']), len(set(orders['rule_ids'])))
 
@@ -142,12 +146,14 @@ class IssueParentTests(unittest.TestCase):
     def bind(self):
         self.call('bind-parent', self.request('bind-parent', self.native, number=1))
 
-    def stage(self, stage, /, action='admit', observation=None, *, attempt='', **overrides):
+    def stage(self, stage, /, action='admit', observation=None, *, attempt='', continued_run=None, **overrides):
         ids = dict(thread='child-' + stage, task='task-' + stage, run='run-' + stage, stage=stage)
         if stage == 'review':
             ids['thread'] = 'independent'
         for key in ('thread', 'task', 'run'):
             ids[key] += attempt
+        if continued_run:
+            ids['run'] = continued_run
         native = dict(self.native, **ids, candidate=self.lane()['candidate_id'], branch=self.lane()['branch'],
                       parent='parent', relationship='subagent', authority_verified=True,
                       isolated_writer=True, fresh_review=True, head=delivery.HEAD, base=delivery.BASE,
@@ -163,6 +169,35 @@ class IssueParentTests(unittest.TestCase):
                 for key in ('why', 'change', 'impact', 'inspect', 'risk', 'decision'):
                     del child_result['packet'][key]
             native['result_digest'] = digest(child_result)
+        if stage in {'implement', 'review'}:
+            family, provider, model, settings = (
+                getattr(self, 'builder_profile', ('gpt', 'codex', 'gpt-6.2-astra', {})) if stage == 'implement'
+                else getattr(self, 'review_profile', ('claude', 'claude', 'claude-opus-5-5', {'effort': 'high'})))
+            native['execution_verified'] = True
+            native['execution'] = dict(family=family, provider=provider, model=model, settings=settings,
+                                       actor=ids['thread'], **{k: ids[k] for k in ('thread', 'task', 'run')})
+        if stage == 'implement' and observation:
+            native['produced_candidate'] = {k: observation.get(k) for k in ('pr', 'head', 'base')}
+        if stage == 'review':
+            lane = self.lane()
+            target = lane.get('local_candidate') or lane
+            native['requested_review_route'] = {k: native['execution'][k] for k in ('provider', 'model', 'settings')}
+            native.update(review_target=dict(repository=PROJECT, pr=None if lane.get('local_candidate') else lane['pr'],
+                               head=target['head'], base=target['base'], merge_base=target['base'],
+                               authors=[lane['implementation']['execution']] if lane.get('implementation') else []),
+                          review_access_verified_before_checkout=True, review_checkout_verified=True,
+                          independent_leaf_brief_verified=True, review_route_authorized=True,
+                          supervision_ref='case-referred')
+            qualification = dict(target=native['review_target'], execution=native['execution'])
+            if lane.get('implementation', {}).get('execution', {}).get('family') not in {'gpt', 'claude'}:
+                qualification['supervision_ref'] = native['supervision_ref']
+            gate = dict(issuer='gate-agent', contract='project-policy', transport='designated-check')
+            native['review_result'] = dict(
+                qualification_digest=digest(qualification),
+                required_gate=gate, gate=dict(gate, qualification_digest=digest(qualification), review_ref='review/1'),
+                independent_first_pass_verified=True, scope_verified=True, first_observations_ref='independent-notes',
+                review_ref='review/1', gate_required=True, gate_policy_verified=True,
+                designated_issuer_verified=True, gate_receipt='repo-gate')
         native.update(overrides)
         req = self.request(action, native, **fields)
         self.events[req['event']]['occupied'] = [ids['thread']]
@@ -345,6 +380,146 @@ class IssueParentTests(unittest.TestCase):
             self.records.prepare_operation('legacy-send', 'legacy', 'send_message', {})
         with self.assertRaises(SystemExit):
             self.cli('deliver', 'legacy-send')
+
+    def publish_for_review(self):
+        self.activate()
+        self.bind()
+        self.call('admit', self.stage('implement'))
+        publication = dict(kind='published', pr=12, head=delivery.HEAD, base=delivery.BASE,
+                           stopped_ref='writer-stopped', watch_ref='watch', head_repository=PROJECT,
+                           head_branch='work/item-1')
+        self.call('return', self.stage('implement', 'return', publication))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        return publication
+
+    def qualified_round(self):
+        self.call('admit', self.stage('review'))
+        packet = dict(kind='review-ready', packet=self.review(), stopped_ref='reviewer-stopped')
+        self.call('return', self.stage('review', 'return', packet))
+        decision = self.records.get_decision(self.lane()['decision_id'])
+        self.assertEqual(decision['payload']['review_digest'], digest(self.lane()['qualified_review']))
+        self.assertEqual(decision['payload']['merge_base'], self.lane()['qualified_review']['qualification']['target']['merge_base'])
+        return decision
+
+    def test_claude_builder_requires_astra_ultra_priority(self):
+        self.builder_profile = ('claude', 'claude', 'claude-sonnet-4-5', {'effort': 'high'})
+        self.publish_for_review()
+        for route in [('claude', 'claude', 'claude-opus-5-5', {'effort': 'high'}),
+                      ('gpt', 'codex', 'gpt-6.2-astra', {'reasoningEffort': 'ultra'}),
+                      ('gpt', 'codex', 'gpt-6.2-astra', {'reasoningEffort': 'high', 'serviceTier': 'priority'}),
+                      ('gpt', 'codex', 'gpt-6.2-sol', {'reasoningEffort': 'ultra', 'serviceTier': 'priority'})]:
+            self.review_profile = route
+            with self.subTest(route=route), self.assertRaises(SystemExit):
+                self.call('admit', self.stage('review'))
+        self.review_profile = ('gpt', 'codex', 'gpt-6.2-astra', {'reasoningEffort': 'ultra', 'serviceTier': 'priority'})
+        self.qualified_round()
+
+    def test_other_family_needs_supervision_and_mixed_or_unknown_holds(self):
+        self.activate()
+        self.bind()
+        for family in ('unknown', 'mixed', 'other'):
+            self.builder_profile = (family, 'fixture', 'example-model', {})
+            with self.assertRaises(SystemExit):
+                self.call('admit', self.stage('implement'))
+        self.builder_profile = ('gemini', 'example-provider', 'gemini-example', {})
+        self.call('admit', self.stage('implement'))
+        pub = dict(kind='published', pr=12, head=delivery.HEAD, base=delivery.BASE,
+                   stopped_ref='writer-stopped', watch_ref='watch', head_repository=PROJECT, head_branch='work/item-1')
+        self.call('return', self.stage('implement', 'return', pub))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', supervision_ref=None))
+        self.qualified_round()
+
+    def test_review_credit_requires_native_provenance_first_observations_and_issuer(self):
+        self.publish_for_review()
+        for action in ('admit', 'return'):
+            result = dict(kind='review-ready', packet=self.review(), stopped_ref='reviewer-stopped')
+            req = self.stage('review', action, result if action == 'return' else None)
+            native = self.events[req['event']]['native']
+            actual = native['execution']
+            target = native['review_target']
+            wrong = [
+                {'execution': None}, {'execution_verified': False},
+                {'execution': dict(actual, actor='child-implement')},
+                {'execution': dict(actual, provider='codex')},
+                {'execution': dict(actual, family='gpt', model='gpt-6.2-sol', provider='codex')},
+                {'execution': dict(actual, settings={'effort': 'medium'})},
+                {'execution': dict(actual, model='claude-sonnet-4-5')},
+                {'execution': dict(actual, run='another-run')}, {'requested_review_route': {}},
+                {'review_target': dict(target, authors=target['authors']+[actual])},
+                {'review_target': dict(target, authors=[dict(target['authors'][0], run='old-build')])},
+                {'review_target': dict(target, pr=13)}, {'review_target': dict(target, base='f'*40)},
+                {'review_target': dict(target, head='f'*40)}, {'review_target': dict(target, merge_base='short')},
+                {'review_access_verified_before_checkout': False}, {'review_checkout_verified': False},
+                {'independent_leaf_brief_verified': False}, {'review_route_authorized': False}]
+            if action == 'return':
+                completed = native['review_result']
+                wrong += [{'review_target': dict(target, merge_base='f'*40)}]
+                wrong += [{'review_result': dict(completed, **delta)} for delta in (
+                    {'qualification_digest': 'stale'}, {'independent_first_pass_verified': False},
+                    {'scope_verified': False}, {'first_observations_ref': ''}, {'review_ref': 'old'},
+                    {'gate_required': None}, {'designated_issuer_verified': False}, {'gate_receipt': ''},
+                    {'gate': dict(completed['gate'], transport='comment')},
+                    {'gate': dict(completed['gate'], issuer='child-implement')})]
+            for change in wrong:
+                with self.subTest(action=action, change=change), self.assertRaises(SystemExit):
+                    self.call(action, self.stage('review', action, result if action == 'return' else None, **change))
+            self.assertNotIn('decision_id', self.lane())
+            self.call(action, req)
+        lane = self.lane()
+        decision = self.records.get_decision(lane['decision_id'])
+        self.assertEqual(decision['payload']['review_digest'], digest(lane['qualified_review']))
+        self.call('observe', self.request('observe', number=1, observation=dict(
+            kind='changed-base', previous={'head': delivery.HEAD, 'base': delivery.BASE},
+            head=delivery.HEAD, base='f'*40, reason='base advanced', evidence='new-base')))
+        answer = self.root / 'answer.json'
+        answer.write_text('{"accept":true}')
+        with self.assertRaises(SystemExit):
+            self.cli('answer', decision['decision_id'], str(answer), '--revision', '1', '--owner-message', 'human')
+
+    def test_legacy_unqualified_packet_cannot_be_approved_or_shipped(self):
+        self.publish_for_review()
+        decision = self.qualified_round()
+        # A pre-protocol decision has no qualification digest.
+        payload = decision['payload'].copy()
+        del payload['review_digest']
+        self.records._connection.execute('UPDATE decisions SET payload=? WHERE decision_id=?',
+                                        (json.dumps(payload), decision['decision_id']))
+        answer = self.root / 'approval.json'
+        answer.write_text('{"accept":true}')
+        with self.assertRaises(SystemExit):
+            self.cli('answer', decision['decision_id'], str(answer), '--revision', '1', '--owner-message', 'human')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('ship'))
+
+    def test_finding_repair_resumes_original_writer_with_new_run(self):
+        publication = self.publish_for_review()
+        self.call('admit', self.stage('review'))
+        self.call('return', self.stage('review', 'return', dict(kind='findings', head=delivery.HEAD,
+                  base=delivery.BASE, reason='archived records included', evidence='case', stopped_ref='stopped')))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('implement', attempt='-replacement'))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('implement'))
+        self.call('admit', self.stage('implement', continued_run='fresh-writer-run'))
+        new_head = 'e' * 40
+        self.call('return', self.stage('implement', 'return', dict(publication, head=new_head),
+                                      continued_run='fresh-writer-run'))
+        self.call('refill', self.request('refill', **self.inputs([1, 2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('review', head=new_head))
+        self.call('admit', self.stage('review', attempt='-next', head=new_head))
+        packet = self.review()
+        packet.update(reviewer='independent-next', published_head=new_head, review_head=new_head)
+        packet['checks'][0]['source_revision'] = new_head
+        packet['visuals']['candidate']['revision'] = new_head
+        self.call('return', self.stage('review', 'return', dict(kind='review-ready', packet=packet,
+                                       stopped_ref='stopped'), attempt='-next', head=new_head))
+        approved = self.records.get_decision(self.lane()['decision_id'])['payload']
+        self.assertEqual(approved['head'], new_head)
+        self.assertEqual(approved['review_event'], self.lane()['qualified_review']['event'])
 
     def test_superseded_reviewer_settles_original_pair_without_review_credit(self):
         self.activate()

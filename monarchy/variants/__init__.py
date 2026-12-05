@@ -12,8 +12,8 @@ ROUTING_RULES = {
     'queen': {'delivery.owner-review', 'voice.manual-steps', 'priority.owner-followup',
               'conversation.owner-controls', 'voice.plain-language', 'review.visible-evidence'},
     'secretary': {'delivery.supervision', 'priority.followup', 'coordination.owner-channel',
-                  'backlog.selection', 'backlog.capacity-review'},
-    'worker': {'worker.report-route', 'delivery.worker-return'},
+                  'backlog.selection', 'backlog.capacity-review', 'review.readiness'},
+    'worker': {'worker.report-route', 'delivery.worker-return', 'worker.durable-closeout'},
 }
 
 

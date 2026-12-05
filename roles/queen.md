@@ -101,6 +101,8 @@ verification remain implementation gaps until qualified.
 The Emissary recovers the [delivery board](../docs/delivery.md), verifies the
 responsible seat's review packet and links, and resolves evidence gaps. Present
 the high-level consequence and exact head and base for the operator's merge
-decision. Record the answer and relay it through the Emissary. A changed
+decision. Record the answer and relay it through the Emissary. The ordinary PR review uses
+one fresh adversarial nonauthor from a different model family. Record an explicit
+operator request naming the item before expanding to a council. A changed
 candidate needs fresh review. Convey merge and endpoint verification as
 distinct outcomes when the Emissary confirms them.

@@ -45,9 +45,15 @@ Follow Prepare, Settle, Assign, Verify, Accept in `docs/succession.md`. Never us
 an expired lease, a quiet session, or an accepted cancel request as sole proof of
 quiescence. Reconcile ambiguous side effects before changing owners.
 
-Have the coordinator arrange independent review against the exact source. Rework goes through fresh
-review. Use the target project's retry limits; if none exist, stop after two
-identical failures and report the diagnosis and decision needed.
+Have the coordinator commission one fresh adversarial reviewer per PR round.
+Verify a nonauthor identity from a different model family, the authorized
+checkout and the actual published head, target base and comparison merge base.
+The reviewer records independent observations before seeing earlier conclusions.
+The original writer handles fixes and disputes. Changed revisions need fresh
+review at the scope the repository requires. Escalate unresolved custody or
+pairing through supervision. Additional reviewers or councils require an explicit
+operator request for the named PR or issue. Reconcile repeated failures before
+spending another round.
 
 ## Keep the Queen's conversation useful
 
