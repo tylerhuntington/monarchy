@@ -11,6 +11,8 @@ is installed, and a completed command does not keep supervision alive. See
 [cadence](cadence.md) for bounded observation and waiting, and the
 [design input](planning/continuous-backlog.md) for the wider target model.
 
+Recover project slots, review custody and human decisions with the [delivery board](delivery.md).
+
 ## Grant an exact scope
 
 `Backlog.propose(project, references=None, owner_message=..., builder_cap=...)`

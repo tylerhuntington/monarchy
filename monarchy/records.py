@@ -207,17 +207,17 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (0, 1, 2, 3, 4, 5, 6, 7):
+                if version not in range(9):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
                 ).fetchone():
                     raise RecordError("royalty database must not contain triggers or views")
-                if version in (3, 4, 5, 6, 7) and not self._connection.execute(
+                if version >= 3 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='prompt_observations'"
                 ).fetchone():
                     raise RecordError('royalty database is missing prompt history')
-                if version in (5, 6, 7) and not self._connection.execute(
+                if version >= 5 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='delegation_events'"
                 ).fetchone():
                     raise RecordError('royalty database is missing delegation history')
@@ -270,7 +270,7 @@ class RoyaltyRecords:
                 )""")
                 decision_columns = {row['name'] for row in self._connection.execute('PRAGMA table_info(decisions)')}
                 if 'answered_by' not in decision_columns:
-                    if version in (5, 6, 7):
+                    if version >= 5:
                         raise RecordError('royalty database is missing answer provenance')
                     self._connection.execute('ALTER TABLE decisions ADD COLUMN answered_by TEXT')
                     for legacy in self._connection.execute(
@@ -322,7 +322,7 @@ class RoyaltyRecords:
                             (reason='native-cancelled' AND state='unknown') OR
                             (reason='answer-required' AND state='open'))""")
                 self._connection.execute("CREATE INDEX IF NOT EXISTS prompt_sessions ON prompt_observations(session_id,sequence)")
-                if version in (6, 7) and not self._connection.execute(
+                if version >= 6 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cadence_observations'"
                 ).fetchone():
                     raise RecordError('royalty database is missing cadence history')
@@ -333,7 +333,7 @@ class RoyaltyRecords:
                 )""")
                 self._connection.execute('CREATE INDEX IF NOT EXISTS cadence_task_observations '
                                          'ON cadence_observations(task_id,generation,sequence)')
-                if version in (6, 7) and not self._connection.execute(
+                if version >= 6 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='checks'"
                 ).fetchone():
                     raise RecordError('royalty database is missing cadence checks')
@@ -350,7 +350,7 @@ class RoyaltyRecords:
                 self._connection.execute('CREATE INDEX IF NOT EXISTS cadence_pending '
                                          'ON checks(project,state,due_at)')
                 for table in ('cadence_notices', 'cadence_notice_checks'):
-                    if version in (6, 7) and not self._connection.execute(
+                    if version >= 6 and not self._connection.execute(
                         "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)
                     ).fetchone():
                         raise RecordError('royalty database is missing cadence notice history')
@@ -363,7 +363,7 @@ class RoyaltyRecords:
                     secretary_session TEXT NOT NULL, check_id TEXT NOT NULL REFERENCES checks(check_id),
                     PRIMARY KEY(secretary_session,check_id)
                 )""")
-                if version in (6, 7) and not self._connection.execute(
+                if version >= 6 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cadence_census'"
                 ).fetchone():
                     raise RecordError('royalty database is missing cadence census history')
@@ -384,7 +384,7 @@ class RoyaltyRecords:
                     columns = {row['name'] for row in self._connection.execute('PRAGMA table_info(' + table + ')')}
                     if columns != required:
                         raise RecordError('royalty database has malformed cadence history')
-                if version == 7 and not self._connection.execute(
+                if version >= 7 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='backlog_events'"
                 ).fetchone():
                     raise RecordError('royalty database is missing backlog history')
@@ -395,7 +395,7 @@ class RoyaltyRecords:
                 )""")
                 self._connection.execute('CREATE INDEX IF NOT EXISTS backlog_project '
                                          'ON backlog_events(project,sequence)')
-                if version == 7 and not self._connection.execute(
+                if version >= 7 and not self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dispatch_reservations'"
                 ).fetchone():
                     raise RecordError('royalty database is missing writer custody')
@@ -442,7 +442,9 @@ class RoyaltyRecords:
                             (reservation_id,task['repository'].lower(),task['repository'].lower(),'legacy-unmapped',
                              task['task_id'],generation,session,operation['operation_id'],_payload(payload),'held',
                              operation['created_at'],operation['created_at'],operation['updated_at']))
-                self._connection.execute("PRAGMA user_version = 7")
+                from .delivery import install_tables
+                install_tables(self._connection, version)
+                self._connection.execute("PRAGMA user_version = 8")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()
@@ -904,6 +906,10 @@ class RoyaltyRecords:
         decision = self.get_decision(decision_id)
         if decision['revision'] != expected_revision:
             raise Conflict('decision changed before the answer was recorded')
+        if isinstance(decision['payload'], dict) and decision['payload'].get('kind') == 'delivery.human-merge':
+            from .delivery import valid_merge_answer
+            if answered_by != 'owner' or not valid_merge_answer(answer):
+                raise Conflict('delivery merge needs an owner acceptance, rejection or explicit parked/rework return')
         if decision['state'] == 'answered':
             if (_payload(decision['answer']) != encoded or decision['owner_message'] != owner_message
                     or decision['answered_by'] != answered_by):

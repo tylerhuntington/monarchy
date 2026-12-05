@@ -115,3 +115,12 @@ assignment that resumes after another writer accepted custody stays stopped.
 Keep status and findings with the tracked issue or PR. Before archive, salvage
 valuable local work, push authorized commits, link unmerged branches to PRs and
 record remaining obligations. Never claim that a quiet turn proves completion.
+
+<!-- rule:delivery.worker-return -->
+Plan, diagnose, implement, test and resolve findings within the assigned stage.
+Return checked source, remaining work and the native return reference to the
+project host. Follow the project's publication and hosted-check gates. Prepare
+the human review packet with why, change, impact, inspection, risk and decision.
+Include labeled, privacy-checked base and candidate views or a no-visible-change
+reason. The project host owns follow-up after a local test pass. Final human
+review and explicit owner approval precede merging to main.

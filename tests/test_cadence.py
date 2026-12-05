@@ -333,7 +333,7 @@ class CadenceTests(unittest.TestCase):
             db.execute('PRAGMA user_version=5')
         with RoyaltyRecords(self.path) as upgraded:
             self.assertEqual(upgraded.get_task('task'),task)
-            self.assertEqual(upgraded._connection.execute('PRAGMA user_version').fetchone()[0],7)
+            self.assertEqual(upgraded._connection.execute('PRAGMA user_version').fetchone()[0],8)
         with sqlite3.connect(self.path) as db:
             db.execute('ALTER TABLE checks DROP COLUMN config_digest')
         with self.assertRaises(RecordError):

@@ -120,6 +120,13 @@ def parser():
     delegated_answer.add_argument('--revision', type=int, required=True)
     delegated_answer.add_argument('--grant-id', required=True)
     delegated_answer.add_argument('--current-head', help='fresh observed full head for internal PR approval')
+    delivery = commands.add_parser('delivery', help='recover the project board, reconcile capacity and record review packets')
+    delivery_actions = delivery.add_subparsers(dest='delivery_action', required=True)
+    delivery_actions.add_parser('state').add_argument('project')
+    candidate = delivery_actions.add_parser('candidate')
+    candidate.add_argument('project'); candidate.add_argument('number', type=int)
+    for name in ('refill', 'observe', 'capability', 'transfer'):
+        delivery_actions.add_parser(name).add_argument('file')
     backlog = commands.add_parser('backlog', help='select bounded work under an answered project grant')
     backlog_actions = backlog.add_subparsers(dest='backlog_action', required=True)
     backlog_actions.add_parser('state').add_argument('project')
@@ -311,6 +318,15 @@ def main(argv=None):
                     result = controls.command(args.verb,
                         document(args.file) if args.verb in ('model', 'handoff') else None,
                         owner_message=getattr(args, 'owner_message', None))
+            elif command == 'delivery':
+                from .delivery import Delivery
+                board = Delivery(records)
+                if args.delivery_action == 'state':
+                    result = board.state(args.project)
+                elif args.delivery_action == 'candidate':
+                    result = board.candidate(args.project,args.number)
+                else:
+                    result = board.record(args.delivery_action,document(args.file))
             elif command == 'backlog':
                 from .backlog import Backlog
                 from .backlog_selection import GitHubBacklog, select

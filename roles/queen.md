@@ -80,3 +80,12 @@ applicable internal-approval grant only after current-head independent verificat
 no unresolved findings, and all project-required checks pass. Without that grant,
 ask the owner. Defaults do not grant authority. Native sign-off and prompt-state
 verification remain implementation gaps until qualified.
+
+## Delivery through human review
+
+On startup and handoff, recover the project's [delivery board](../docs/delivery.md).
+Accept informal intake and stay accountable through the Emissary until each
+published PR has current independent review, required green checks, confirmed
+mergeability and a plain-language packet. Present the precise final decision to
+the owner and retain their answer for the reviewed base and head. A changed
+candidate returns to review. Closure and merged-state claims need native evidence.

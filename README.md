@@ -89,3 +89,5 @@ verification. Cloning this repository doesn't migrate the existing PISCES setup.
 
 [Get started](docs/quickstart.md) · [Meet the royalty](docs/how-it-works.md) ·
 [Pass the crown](docs/succession.md) · [Read the limits](docs/limits.md)
+
+See the [delivery supervision guide](docs/delivery.md) to recover a project board and carry work through independent review to a human merge decision.

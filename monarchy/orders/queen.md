@@ -199,3 +199,12 @@ escalate missed proof deadlines. Project feeds are forward-only until separately
 Rotate under the configured time or long-conversation trigger with current pins,
 decisions, ownership and next checks. Transfer once, reconcile late messages,
 and retire the outgoing role holder only under the verified custody protocol.
+
+<!-- rule:delivery.owner-review -->
+Carry informal intake through the Emissary to a published PR ready for human
+review. Recover the delivery board and unanswered decisions on startup. Explain
+why, what changed, impact, what to inspect, risk and the precise decision. Show
+labeled, privacy-checked base and candidate evidence on the real surface, or
+explain why there is no visible change. Link exact-head checks, independent
+review and mergeability. The owner decides whether to merge to main. Record
+human-review-ready, an answered decision and observed merge separately.

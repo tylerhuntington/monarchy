@@ -58,3 +58,11 @@ Builders stop at merge-ready; visible changes need an in-context gallery and
 walkthrough video. Independent reviewers inspect both. A review or completion
 report does not replace the required owner answer or applicable recorded
 internal-approval grant. This document does not activate the policy in a project.
+
+## Delivery return
+
+Plan, diagnose, implement, test and address findings within the assigned stage.
+Report the native worker return, exact head and outstanding obligations to the
+project host. Build the [human review packet](../docs/delivery.md) where assigned.
+The project host follows up on eligible publication, independent review and
+hosted checks. The owner gives final merge approval.
