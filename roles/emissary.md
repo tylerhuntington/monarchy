@@ -85,3 +85,6 @@ Persist the next owner and exact return, watch or reconciliation wake even when
 all items are blocked. Group shared provisioning failures and retain the reusable
 setup path until evidence changes. Preserve privacy, spending and authority
 limits. Present the checked packet for the owner's final merge decision.
+When the project has zero required hosted checks, verify the effective branch
+rules and independently verify all required repository-local checks on the exact
+candidate before preparing a human merge decision. Keep unknown requirements held.

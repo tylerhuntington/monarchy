@@ -177,3 +177,6 @@ native start. Group provisioning holds by capability, retain the setup route,
 and retry on changed evidence. Give every lane a next owner and native wake,
 even if every item is held. Monitor the published head, repair findings and CI,
 and reverify changes. Bring the checked human review packet to the Queen.
+When the project has zero required hosted checks, verify the effective branch
+rules and independently verify all required repository-local checks on the exact
+candidate before preparing a human merge decision. Keep unknown requirements held.

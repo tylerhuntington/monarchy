@@ -34,9 +34,13 @@ class DeliveryTests(unittest.TestCase):
         self.board = Delivery(self.records)
         self.host = 'native-project-host'
         self.sequence = 0
+
+    def activate(self, cap=1, required_checks=('unit',)):
         p = Preferences(self.records)
         owner = source({'voice.zone': 'UTC'}, 'owner')
-        proj = source({'project.repository': PROJECT, 'project.required_checks': ['unit']}, 'project')
+        proj = source(
+            {'project.repository': PROJECT, 'project.required_checks': list(required_checks)}, 'project'
+        )
         for box in p.founding(owner, proj):
             self.records.answer_decision(
                 box['decision_id'],
@@ -46,7 +50,6 @@ class DeliveryTests(unittest.TestCase):
             )
         p.pin(owner, proj, owner_message='approved-source', monarchy_revision='a' * 40)
 
-    def activate(self, cap=1):
         backlog = Backlog(self.records)
         proposal = backlog.propose(PROJECT, owner_message='scope', builder_cap=cap)
         self.records.answer_decision(
@@ -96,6 +99,11 @@ class DeliveryTests(unittest.TestCase):
 
     def observe(self, number, kind, **facts):
         lane = next(r for r in self.state()['lanes'] if r['number'] == number)
+        if kind == 'published':
+            facts.setdefault('head_repository', PROJECT)
+            facts.setdefault('head_branch', lane['branch'])
+        if kind == 'changed-head':
+            facts.setdefault('base', lane.get('base'))
         if lane.get('assignment'):
             facts.setdefault('assignment', lane['assignment'])
         if kind in {'changed-head', 'changed-base'}:
@@ -121,6 +129,8 @@ class DeliveryTests(unittest.TestCase):
             risk='The old route must still redirect.',
             decision='Approve merging the published change?',
             pull_request=12,
+            head_repository=PROJECT,
+            head_branch='work/item-1',
             published_head=HEAD,
             base_head=BASE,
             review_head=HEAD,
@@ -146,8 +156,8 @@ class DeliveryTests(unittest.TestCase):
             host_ref='pull/12/watch/event-1',
         )
 
-    def to_review(self):
-        self.activate()
+    def to_review(self, *, required_checks=('unit',)):
+        self.activate(required_checks=required_checks)
         self.assertEqual(self.refill([1, 2])['selected'], [1])
         self.observe(1, 'started', session=SESSION, native_ref='native/work/11')
         self.reopen()
@@ -337,36 +347,34 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(recovered['scan']['wake'], WAKE)
         self.assertEqual(recovered['scan']['owner'], self.host)
 
+    def register_task(self, name, session, metadata):
+        b = {
+            'repo': PROJECT,
+            'session_id': session,
+            'workspace_id': '11111111-1111-4111-8111-111111111111',
+        }
+        data = Preferences(self.records).bind(
+            dict(
+                task_id=name,
+                repository=PROJECT,
+                owner=session,
+                metadata=dict(
+                    binding=b,
+                    authority_ref='direct-assignment',
+                    brief='One bounded assignment.',
+                    **metadata
+                ),
+            )
+        )
+        self.records.create_task(name, PROJECT, session, metadata=data['metadata'])
+
     def test_normal_prepare_and_admission_honor_combined_capacity(self):
         self.activate()
         self.refill([1])
         self.observe(1, 'started', session=SESSION, native_ref='work/1')
         self.observe(1, 'published', pr=10, head=HEAD, stopped_ref='stopped/1', watch_ref='pr/10')
         self.refill([1, 2])
-        prefs = Preferences(self.records)
-
-        def task(name, session, metadata):
-            b = {
-                'repo': PROJECT,
-                'session_id': session,
-                'workspace_id': '11111111-1111-4111-8111-111111111111',
-            }
-            data = prefs.bind(
-                dict(
-                    task_id=name,
-                    repository=PROJECT,
-                    owner=session,
-                    metadata=dict(
-                        binding=b,
-                        authority_ref='direct-assignment',
-                        brief='One bounded assignment.',
-                        **metadata
-                    ),
-                )
-            )
-            self.records.create_task(name, PROJECT, session, metadata=data['metadata'])
-
-        task(
+        self.register_task(
             'ordinary',
             SESSION,
             dict(
@@ -376,7 +384,7 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             Royalty(self.records).prepare_dispatch('ordinary')
         reviewer = '00000003-2222-4222-8222-222222222222'
-        task('review', reviewer, dict(execution_mode='read-only', delivery_lane=1))
+        self.register_task('review', reviewer, dict(execution_mode='read-only', delivery_lane=1))
         operation = Royalty(self.records).prepare_dispatch('review')
         self.assertEqual(self.state()['charged'], 1)
         with self.assertRaises(Conflict):
@@ -543,3 +551,242 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.state()['charged'], 1)
         self.refill([1])
         self.observe(1, 'started', session=SESSION, native_ref='eligible-assignment')
+
+    def native_input(self, number, kind, **fields):
+        raw = native(number, kind)
+        raw['data']['repository']['issueOrPullRequest'].update(fields)
+        label = 'issue' if kind == 'Issue' else 'pull-request'
+        ref = {'kind': label, 'number': number}
+        snapshot = GitHubBacklog(runner=NativeReads({number: raw})).read(PROJECT, [ref])
+        data = self.inputs([number])
+        fact = data['classifications'][0]
+        fact.update(reference=ref, source_digest=snapshot['items'][0]['source_digest'])
+        if label == 'pull-request':
+            fact.update(planned_branch=None, bucket='open-prs')
+        return {**data, 'snapshot': snapshot}
+
+    def test_uncertain_nonlaunch_keeps_live_hold(self):
+        self.activate()
+        self.refill([1])
+        self.observe(1, 'uncertain', operation='task/dispatch/1')
+        data = self.inputs([1])
+        data['classifications'][0]['wanted'] = False
+        self.board.record('refill', self.params(**data))
+        self.observe(
+            1, 'reconciled', operation='task/dispatch/1', disposition='not-started', readback='no/worker'
+        )
+        self.reopen()
+        with self.assertRaises(Conflict):
+            self.observe(1, 'started', session=SESSION, native_ref='stale')
+        self.assertEqual(self.state()['lanes'][0]['eligibility_holds'], ['not-wanted'])
+
+    def test_reserved_unadmitted_writer_refreshes_only_after_fresh_evidence(self):
+        self.activate()
+        self.refill([1])
+        before = self.board.candidate(PROJECT, 1)
+        data = self.native_input(1, 'Issue', title='Corrected description')
+        self.board.record('refill', self.params(**data))
+        self.reopen()
+        after = self.board.candidate(PROJECT, 1)
+        from monarchy.backlog_selection import validate_candidate
+
+        self.assertNotEqual(before['candidate_id'], after['candidate_id'])
+        self.assertEqual(validate_candidate(after, data['snapshot']), after)
+        binding = {
+            'repo': PROJECT,
+            'session_id': SESSION,
+            'workspace_id': '11111111-1111-4111-8111-111111111111',
+        }
+        task = {
+            'task_id': 'refreshed',
+            'repository': PROJECT,
+            'owner': SESSION,
+            'metadata': {'brief': 'Address the tracked issue.', 'binding': binding},
+        }
+        backlog = Backlog(self.records)
+        bound = backlog.bind(task, after, self.grant['grant_id'])
+        self.records.create_task('refreshed', PROJECT, SESSION, metadata=bound['metadata'])
+        operation = backlog.prepare('refreshed', after, data['snapshot'])
+        drift = self.native_input(1, 'Issue', title='Another update')
+        self.board.record('refill', self.params(**drift))
+        self.assertEqual(self.board.candidate(PROJECT, 1)['candidate_id'], after['candidate_id'])
+        with self.assertRaises(Conflict):
+            self.records.set_operation_state(
+                operation['operation_id'],
+                'in_flight',
+                expected_state='prepared',
+                backlog_snapshot=drift['snapshot'],
+            )
+
+    def test_existing_pr_local_and_published_revisions_remain_independent(self):
+        self.activate()
+        data = self.native_input(12, 'PullRequest', headRefOid=HEAD, baseRefOid=BASE)
+        self.board.record('refill', self.params(**data))
+        self.observe(12, 'started', session=SESSION, native_ref='local/work')
+        new_head, new_base = 'c' * 40, 'd' * 40
+        self.observe(
+            12,
+            'local-candidate',
+            head=new_head,
+            base=new_base,
+            candidate_ref='local/diff',
+            stopped_ref='worker/end',
+        )
+        self.board.record('refill', self.params(**data))
+        self.reopen()
+        lane = self.state()['lanes'][0]
+        self.assertEqual((lane['head'], lane['base']), (HEAD, BASE))
+        self.assertEqual(
+            (lane['local_candidate']['head'], lane['local_candidate']['base']), (new_head, new_base)
+        )
+        self.observe(12, 'started', session='independent', native_ref='review/local')
+        self.observe(
+            12,
+            'prepublication-reviewed',
+            head=new_head,
+            base=new_base,
+            reviewer='independent',
+            review_ref='local/pass',
+            stopped_ref='review/end',
+        )
+        self.board.record('refill', self.params(**data))
+        self.observe(
+            12,
+            'published',
+            pr=12,
+            head=new_head,
+            base=new_base,
+            watch_ref='pr/watch',
+            stopped_ref='local/end',
+        )
+        self.assertEqual(self.state()['lanes'][0]['head'], new_head)
+
+    def test_changed_head_and_base_are_atomic(self):
+        self.to_review()
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/done')
+        decision = self.state()['lanes'][0]['decision_id']
+        self.observe(
+            1,
+            'changed-head',
+            head='c' * 40,
+            base='d' * 40,
+            reason='PR advanced',
+            evidence='PR/fresh-read',
+        )
+        lane = self.state()['lanes'][0]
+        self.assertEqual((lane['head'], lane['base']), ('c' * 40, 'd' * 40))
+        self.assertEqual(self.records.get_decision(decision)['state'], 'superseded')
+
+    def test_zero_hosted_requires_known_complete_policy_and_independent_green_local_runs(self):
+        self.to_review(required_checks=[])
+        packet = self.review()
+        green = {**packet['checks'][0], 'verifier': 'independent', 'ref': 'local/unit-result'}
+        evidence = dict(
+            repository=PROJECT,
+            pull_request=12,
+            head=HEAD,
+            base=BASE,
+            complete=True,
+            hosted_required=[],
+            hosted_policy_ref='host/combined-branch-rules',
+            local_policy_ref='source/requirements',
+            local_required=['unit'],
+            local_runs=[green],
+        )
+        packet['checks'] = []
+        for delta in (
+            {'complete': False},
+            {'hosted_required': ['hosted-unit']},
+            {'local_runs': []},
+            {'base': HEAD},
+            {'local_runs': [{**green, 'source_revision': BASE}]},
+            {'local_runs': [{**green, 'verifier': SESSION}]},
+        ):
+            with self.subTest(delta=delta), self.assertRaises(RecordError):
+                self.observe(
+                    1,
+                    'review-ready',
+                    packet={**packet, 'check_policy': {**evidence, **delta}},
+                    stopped_ref='review/return',
+                )
+        with self.assertRaises(RecordError):
+            self.observe(1, 'review-ready', packet=packet, stopped_ref='review/return')
+        self.observe(
+            1, 'review-ready', packet={**packet, 'check_policy': evidence}, stopped_ref='review/return'
+        )
+        self.assertEqual(self.state()['lanes'][0]['state'], 'human-review')
+
+    def test_conflicting_native_branch_persists_against_narrower_windows_and_packets(self):
+        self.to_review()
+        data = self.native_input(
+            12, 'PullRequest', headRefOid=HEAD, baseRefOid=BASE, headRefName='unrelated/branch'
+        )
+        self.board.record('refill', self.params(**data))
+        self.refill([1])
+        self.reopen()
+        self.assertEqual(self.state()['lanes'][0]['identity_conflict']['branch'], 'unrelated/branch')
+        with self.assertRaises(Conflict):
+            self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/return')
+        data = self.native_input(
+            12, 'PullRequest', headRefOid=HEAD, baseRefOid=BASE, headRefName='work/item-1'
+        )
+        self.board.record('refill', self.params(**data))
+        with self.assertRaises(Conflict):
+            self.observe(
+                1,
+                'review-ready',
+                packet={**self.review(), 'head_repository': 'unrelated/repo'},
+                stopped_ref='review/return',
+            )
+        self.observe(1, 'review-ready', packet=self.review(), stopped_ref='review/return')
+        self.assertEqual(self.state()['lanes'][0]['state'], 'human-review')
+
+    def test_nonlaunch_clears_failed_preparation_and_succession_fences_old_task(self):
+        self.activate()
+        self.refill([1])
+        self.observe(1, 'started', session=SESSION, native_ref='worker/assignment')
+        self.observe(
+            1, 'published', pr=12, head=HEAD, base=BASE, watch_ref='watch', stopped_ref='worker/end'
+        )
+        self.refill([1])
+        reviewer = '00000003-2222-4222-8222-222222222222'
+        metadata = dict(execution_mode='read-only', delivery_lane=1)
+        self.register_task('review-one', reviewer, metadata)
+        first = Royalty(self.records).prepare_dispatch('review-one')
+        self.observe(1, 'uncertain', operation=first['operation_id'])
+        with self.assertRaises(Conflict):
+            self.observe(
+                1,
+                'reconciled',
+                operation=first['operation_id'],
+                disposition='not-started',
+                readback='unresolved',
+            )
+        self.records.set_operation_state(first['operation_id'], 'failed', expected_state='prepared')
+        self.observe(
+            1,
+            'reconciled',
+            operation=first['operation_id'],
+            disposition='not-started',
+            readback='native/nonlaunch',
+        )
+        self.reopen()
+        self.assertNotIn('dispatch_operation', self.state()['lanes'][0])
+        self.register_task('stale-review', reviewer, metadata)
+        transfer = self.params(
+            successor='successor',
+            authority_ref='transfer',
+            predecessor_settled_ref='stopped',
+            acceptance_ref='acceptance',
+            verified_lane_events={'1': self.state()['lanes'][0]['event']},
+        )
+        self.board.record('transfer', transfer)
+        self.host = 'successor'
+        self.refill([1])
+        with self.assertRaises(Conflict):
+            Royalty(self.records).prepare_dispatch('stale-review')
+        custody = {'host': self.host, 'epoch': transfer['event']}
+        self.register_task('successor-review', reviewer, dict(metadata, delivery_custody=custody))
+        valid = Royalty(self.records).prepare_dispatch('successor-review')
+        self.records.set_operation_state(valid['operation_id'], 'in_flight', expected_state='prepared')
+        self.assertEqual(self.state()['lanes'][0]['dispatch_operation'], valid['operation_id'])

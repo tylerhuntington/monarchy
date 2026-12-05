@@ -77,6 +77,67 @@ def _fields(data, required, optional=()):
         raise RecordError('delivery input has missing or unexpected fields')
 
 
+def _matches_branch(project, lane, repository, branch):
+    branch = _text(branch, 'native head branch')
+    ref = branch if branch.startswith('refs/heads/') else 'refs/heads/' + branch
+    return project_name(repository) == project and ref == lane['branch']
+
+
+def _human_checks(data, project, lane, required):
+    candidate = {'repository': project, 'source_revision': lane['head']}
+    if required:
+        if 'check_policy' in data:
+            raise Conflict('local checks cannot replace configured hosted checks')
+        _checks(data, required, candidate)
+        return
+    evidence = data.get('check_policy')
+    _fields(
+        evidence,
+        [
+            'repository',
+            'pull_request',
+            'head',
+            'base',
+            'complete',
+            'hosted_required',
+            'hosted_policy_ref',
+            'local_required',
+            'local_policy_ref',
+            'local_runs',
+        ],
+    )
+    if (
+        evidence['repository'] != project
+        or evidence['pull_request'] != lane['pr']
+        or evidence['head'] != lane['head']
+        or evidence['base'] != lane['base']
+        or evidence['complete'] is not True
+        or evidence['hosted_required'] != []
+        or data['checks'] != []
+    ):
+        raise Conflict('human review needs a complete readback of zero hosted requirements at this PR')
+    _text(evidence['hosted_policy_ref'], 'effective hosted branch and ruleset readback')
+    _text(evidence['local_policy_ref'], 'repository check instructions at this revision')
+    names = evidence['local_required']
+    if (
+        type(names) is not list
+        or not 1 <= len(names) <= 100
+        or len({_text(name, 'local check name') for name in names}) != len(names)
+    ):
+        raise Conflict('repository-local requirements must be known and distinct')
+    runs = evidence['local_runs']
+    if type(runs) is not list or len(runs) != len(names):
+        raise Conflict('independent local evidence must cover each repository-required check')
+    checked = []
+    for run in runs:
+        _fields(run, ['name', 'repository', 'source_revision', 'status', 'conclusion', 'verifier', 'ref'])
+        if run['verifier'] != lane['session']:
+            raise Conflict('the independent reviewer must verify each local result')
+        _text(run['ref'], 'local command and result evidence')
+        checked.append({k: v for k, v in run.items() if k not in {'verifier', 'ref'}})
+    _checks({'checks': checked}, names, candidate)
+
+
 def _packet(data, project, lane, required):
     _fields(
         data,
@@ -99,7 +160,10 @@ def _packet(data, project, lane, required):
             'host_ref',
             'base_head',
             'draft',
+            'head_repository',
+            'head_branch',
         ),
+        ['check_policy'],
     )
     for key in (
         'why',
@@ -126,7 +190,11 @@ def _packet(data, project, lane, required):
         raise Conflict(
             'human review requires a published mergeable PR and independent review at this head'
         )
-    _checks(data, required, {'repository': project, 'source_revision': lane['head']})
+    if lane.get('identity_conflict') or not _matches_branch(
+        project, lane, data['head_repository'], data['head_branch']
+    ):
+        raise Conflict('review packet and native PR must identify the assigned repository and branch')
+    _human_checks(data, project, lane, required)
     if _sha(data['base_head']) != lane.get('base'):
         raise Conflict('packet base differs from the independently observed published PR base')
     visuals = data['visuals']
@@ -339,6 +407,24 @@ class Delivery:
             raise Conflict('selection and start require a current applicable project backlog grant')
         return grant
 
+    def _refresh_candidate(self, project, lane, snapshot, config, facts):
+        # Restrict selection to this continuation while retaining every original source input.
+        continuation = copy.deepcopy(facts)
+        for fact in continuation:
+            if fact['reference']['number'] not in {lane['number'], lane.get('pr')}:
+                fact['ownership'] = 'owned'
+        candidate = select(snapshot, config, continuation)['candidate']
+        if candidate is None or 'refs/heads/' + candidate['branch'] != lane['branch']:
+            return False
+        validate_candidate(candidate, snapshot, config=config)
+        lane['candidate_id'] = candidate['candidate_id']
+        self.db.execute(
+            'UPDATE delivery_lanes SET candidate=? WHERE project=? AND number=?',
+            (_payload(candidate), project, lane['number']),
+        )
+        self._save(project, lane)
+        return True
+
     def _refill(self, project, req):
         _fields(
             req,
@@ -413,9 +499,36 @@ class Delivery:
         graph = _aliases(project, inventory)
         eligible = {}
         for lane in lanes:
+            pr = inventory.get(lane.get('pr'))
+            if pr and (
+                pr['kind'] != 'pull-request'
+                or not _matches_branch(project, lane, pr['branch_repository'], pr['branch'])
+            ):
+                lane['identity_conflict'] = {
+                    'event': req['event'],
+                    'repository': pr['branch_repository'],
+                    'branch': pr['branch'],
+                    'pr': lane['pr'],
+                }
+                if lane['state'] == 'human-review':
+                    self._invalidate(lane)
+                    lane.update(state='awaiting-review', owner=req['host'])
+                self._save(project, lane)
+            elif pr and lane.pop('identity_conflict', None):
+                self._save(project, lane)
             reasons = _lane_holds(project, lane, inventory, holds)
+            if lane.get('identity_conflict'):
+                reasons.append('pr-branch-custody-conflict')
+            if lane['state'] == 'selected' and not reasons:
+                saved = self.candidate(project, lane['number'])
+                if saved['snapshot_digest'] != source['digest']:
+                    if lane.get('dispatch_operation') or lane.get('dispatch_session'):
+                        reasons.append('reconcile-prepared-source-change')
+                    elif not self._refresh_candidate(project, lane, snapshot, config, facts):
+                        reasons.append('continuation-branch-changed')
             eligible[lane['number']] = not reasons
-            if lane['state'] in {'selected', 'review-reserved'} and reasons != lane.get(
+            reservation = lane.get('prior') if lane['state'] == 'uncertain' else lane['state']
+            if reservation in {'selected', 'review-reserved'} and reasons != lane.get(
                 'eligibility_holds', []
             ):
                 lane['eligibility_holds'] = reasons
@@ -425,7 +538,12 @@ class Delivery:
                 lane['aliases'] = aliases
                 self._save(project, lane)
             pr = inventory.get(lane.get('pr'))
-            if not pr or pr['kind'] != 'pull-request' or lane['state'] in {'closed', 'merged'}:
+            if (
+                lane.get('identity_conflict')
+                or not pr
+                or pr['kind'] != 'pull-request'
+                or lane['state'] in {'closed', 'merged'}
+            ):
                 continue
             changed = (
                 lane['head'] != pr['source_revision']
@@ -462,22 +580,10 @@ class Delivery:
                 and lane['grant'] == grant['grant_id']
                 and lane['capability'] not in pending
             ):
-                if lane['state'] == 'rework':
-                    # Rework dispatch must bind to current native source and the retained branch.
-                    # Restrict selection to this continuation while keeping every input auditable.
-                    continuation = copy.deepcopy(facts)
-                    for fact in continuation:
-                        if fact['reference']['number'] not in {lane['number'], lane.get('pr')}:
-                            fact['ownership'] = 'owned'
-                    candidate = select(snapshot, config, continuation)['candidate']
-                    if candidate is None or 'refs/heads/' + candidate['branch'] != lane['branch']:
-                        continue
-                    validate_candidate(candidate, snapshot, config=config)
-                    lane['candidate_id'] = candidate['candidate_id']
-                    self.db.execute(
-                        'UPDATE delivery_lanes SET candidate=? WHERE project=? AND number=?',
-                        (_payload(candidate), project, lane['number']),
-                    )
+                if lane['state'] == 'rework' and not self._refresh_candidate(
+                    project, lane, snapshot, config, facts
+                ):
+                    continue
                 lane.update(
                     state='review-reserved' if lane['state'] == 'awaiting-review' else 'selected',
                     eligibility_holds=[],
@@ -562,6 +668,7 @@ class Delivery:
             'event': req['event'],
             'owner': req['host'],
             'wake': req['wake'],
+            'custody_epoch': json.loads(self._board(project)['scan']).get('custody_epoch'),
             'occupied': occupied,
             'held': [h for h in result['held'] if h['reference']['number'] not in selected],
             'coverage': coverage,
@@ -640,14 +747,19 @@ class Delivery:
         ).fetchone():
             raise Conflict('settle the actual journal reservation and its operations first')
 
-    def _start(self, project, lane, req, obs):
-        grant = self._grant(project)
-        if (
-            lane.get('eligibility_holds')
-            or lane['grant'] != grant['grant_id']
-            or lane['capability'] in self._prerequisites(project)
-        ):
-            raise Conflict('work requires its current grant and provisioned capability')
+    def _start(self, project, lane, req, obs, *, existing=False):
+        scan = json.loads(self._board(project)['scan'])
+        cap = scan['cap']
+        if not existing:
+            grant = self._grant(project)
+            cap = grant['payload']['builder_cap']
+            if (
+                lane.get('identity_conflict')
+                or lane.get('eligibility_holds')
+                or lane['grant'] != grant['grant_id']
+                or lane['capability'] in self._prerequisites(project)
+            ):
+                raise Conflict('work requires its current grant and provisioned capability')
         session = _text(obs['session'], 'native worker identity')
         if lane.get('dispatch_session') and lane['dispatch_session'] != session:
             raise Conflict('native receipt belongs to a different reserved session')
@@ -693,7 +805,7 @@ class Delivery:
             self._capacity(
                 project, [lane if r['number'] == lane['number'] else r for r in lanes], scan['occupied']
             )
-            > grant['payload']['builder_cap']
+            > cap
         ):
             raise Conflict('starting this session exceeds the confirmed project cap')
 
@@ -732,12 +844,25 @@ class Delivery:
             _text(obs['readback'], 'native reconciliation readback')
             prior = lane['prior']
             if obs['disposition'] == 'not-started' and prior in {'selected', 'review-reserved'}:
+                if (
+                    lane.get('dispatch_operation')
+                    and self.records.get_operation(lane['dispatch_operation'])['state'] != 'failed'
+                ):
+                    raise Conflict(
+                        'retire a prepared reservation only after confirmed failure and native nonlaunch'
+                    )
                 self._settled(project, lane, obs['readback'])
                 lane['state'] = prior
+                lane.pop('dispatch_operation', None)
+                lane.pop('dispatch_session', None)
             elif obs['disposition'] == 'running' and prior in {'selected', 'review-reserved'}:
                 lane['state'] = prior
                 self._start(
-                    project, lane, req, {'session': obs['session'], 'native_ref': obs['readback']}
+                    project,
+                    lane,
+                    req,
+                    {'session': obs['session'], 'native_ref': obs['readback']},
+                    existing=True,
                 )
             elif (
                 obs['disposition'] == 'running'
@@ -808,9 +933,11 @@ class Delivery:
             self._settled(project, lane, obs['stopped_ref'])
             lane.update(
                 state='awaiting-review',
-                local_candidate=_text(obs['candidate_ref'], 'candidate'),
-                head=_sha(obs['head']),
-                base=_sha(obs['base']),
+                local_candidate={
+                    'ref': _text(obs['candidate_ref'], 'candidate'),
+                    'head': _sha(obs['head']),
+                    'base': _sha(obs['base']),
+                },
                 session=None,
                 owner=req['host'],
             )
@@ -818,8 +945,9 @@ class Delivery:
             _fields(obs, ['kind', 'head', 'base', 'reviewer', 'review_ref', 'stopped_ref'])
             self._settled(project, lane, obs['stopped_ref'])
             if (
-                obs['head'] != lane['head']
-                or obs['base'] != lane['base']
+                not isinstance(lane['local_candidate'], dict)
+                or obs['head'] != lane['local_candidate']['head']
+                or obs['base'] != lane['local_candidate']['base']
                 or obs['reviewer'] != lane['session']
                 or obs['reviewer'] in lane['builders']
             ):
@@ -833,10 +961,18 @@ class Delivery:
                 owner=req['host'],
             )
         elif kind == 'published' and state in {'running', 'publication'}:
-            _fields(obs, ['kind', 'pr', 'head', 'stopped_ref', 'watch_ref'], ['base'])
+            _fields(
+                obs,
+                ['kind', 'pr', 'head', 'stopped_ref', 'watch_ref', 'head_repository', 'head_branch'],
+                ['base'],
+            )
+            if not _matches_branch(project, lane, obs['head_repository'], obs['head_branch']):
+                raise Conflict('published PR head repository and branch must match the assigned branch')
             self._settled(project, lane, obs['stopped_ref'])
             if state == 'publication' and (
-                obs['head'] != lane['head'] or obs.get('base') != lane['base']
+                not isinstance(lane['local_candidate'], dict)
+                or obs['head'] != lane['local_candidate']['head']
+                or obs.get('base') != lane['local_candidate']['base']
             ):
                 raise Conflict('publish the independently reviewed base and candidate')
             lane.pop('local_candidate', None)
@@ -855,6 +991,8 @@ class Delivery:
                 session=None,
                 owner=req['host'],
                 watch_ref=_text(obs['watch_ref'], 'registered PR watch'),
+                head_repository=project,
+                head_branch=lane['branch'],
             )
         elif kind == 'review-ready' and state == 'reviewing' and not lane.get('local_candidate'):
             _fields(obs, ['kind', 'packet', 'stopped_ref'])
@@ -953,15 +1091,18 @@ class Delivery:
             _fields(obs, ['kind', 'head', 'reason', 'evidence'], ['stopped_ref', 'base'])
             if state in CHARGED:
                 self._settled(project, lane, obs.get('stopped_ref'))
+            if kind == 'changed-head' and 'base' not in obs:
+                raise Conflict('changed head requires fresh readback of the current base as well')
             new_head = _sha(obs['head'])
             if (kind == 'changed-head') == (new_head == lane['head']):
                 raise Conflict('observation must identify the actual current PR head')
             _text(obs['evidence'], 'updated PR or reviewer readback')
-            if kind == 'changed-base':
-                new_base = _sha(obs['base'])
-                if new_base == lane.get('base'):
-                    raise Conflict('changed base must differ from the retained base')
-                lane['base'] = new_base
+            new_base = _sha(obs['base']) if 'base' in obs else lane.get('base')
+            if kind == 'changed-base' and new_base == lane.get('base'):
+                raise Conflict('changed base must differ from the retained base')
+            if kind not in {'changed-head', 'changed-base'} and new_base != lane.get('base'):
+                raise Conflict('record the changed PR base before reporting checks or findings')
+            lane['base'] = new_base
             if state == 'human-review':
                 self._invalidate(lane)
             lane.update(
@@ -1055,6 +1196,7 @@ class Delivery:
             owner=successor,
             wake=req['wake'],
             transfer_event=req['event'],
+            custody_epoch=req['event'],
             previous_host=req['host'],
             authority_ref=req['authority_ref'],
             settled_ref=req['predecessor_settled_ref'],
@@ -1079,6 +1221,10 @@ def supervise_dispatch(records, operation, task, *, prepare):
     if not host:
         return
     scan = json.loads(host['scan'])
+    custody = task['metadata'].get('delivery_custody')
+    if scan.get('custody_epoch') or custody is not None:
+        if custody != {'host': host['host'], 'epoch': scan.get('custody_epoch')}:
+            raise Conflict('task lacks an assignment bound to the current project host and custody epoch')
     lanes = board._lanes(project)
     session = task['owner']
     candidate = task['metadata'].get('backlog', {}).get('candidate', {})
@@ -1092,7 +1238,7 @@ def supervise_dispatch(records, operation, task, *, prepare):
     if lane_number is not None and lane is None:
         raise Conflict('dispatch references an unknown delivery lane')
     if lane is not None:
-        if lane.get('eligibility_holds'):
+        if lane.get('identity_conflict') or lane.get('eligibility_holds'):
             raise Conflict('delivery reservation needs a fresh eligible inventory')
         if lane['capability'] in board._prerequisites(project):
             raise Conflict('delivery host capability is held')
