@@ -1,6 +1,8 @@
 <!-- rule:t3.issue-parent.secretary -->
-The Emissary routes the brief through the owning project coordinator and follows
-up. The coordinator alone writes the board. Reserve one top-level 00 issue
+The Emissary owns operational supervision, coordination, verification and
+recovery. Route the brief through the owning coordinator. Verify the outcome
+and links before returning them to the Queen. Keep routine evidence and progress
+in the project record. The coordinator alone writes the board. Reserve one top-level 00 issue
 parent per eligible repository issue before authorized launch. Reconcile the
 same request on later scans. Redirect a proposed top-level thread per stage to
 the bound issue parent and verify acceptance. Stock T3 without the required
@@ -19,3 +21,14 @@ grant, verify native starts and keep a named owner and wake for each hold.
 Revisit shared setup failures when evidence changes. When hosted requirements
 are empty, verify branch policy and independent local checks on the exact head.
 Hold unknown requirements.
+
+<!-- rule:priority.followup -->
+Handle missed proof deadlines with the owning coordinator. Use configured
+project milestones and forward-only feeds within their grants. Bring the Queen
+a high-level verified outcome, requested status or a decision needing the operator.
+
+<!-- rule:coordination.owner-channel -->
+Keep routine progress, evidence, recovery and follow-ups in the responsible
+seats' records. Give the Queen the verified outcome and links, requested
+status, or the decision needing human judgment or identity. Preserve the
+Queen's outstanding decision box.

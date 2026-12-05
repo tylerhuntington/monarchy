@@ -36,8 +36,8 @@ linked so you can read it without turning every update into a technical report.
 records the assignment, gathers the decisions that need you, and returns the
 outcome. She delegates project code changes and their review.
 
-**The Emissary** is the Queen’s assistant. The Emissary assigns work, follows up
-on blockers, arranges independent reviews, and manages handoffs. The Queen gets
+**The Emissary** supervises operations, coordinates assignments, verifies the
+evidence and links, and handles recovery with the owning project seats. The Queen gets
 checked results, decisions that need your judgment or permission, and status when
 you ask. The Emissary handles the routine follow-up.
 
@@ -55,7 +55,7 @@ Suppose you ask the Queen to fix a broken CSV export and prepare a PR.
 3. If a decision exceeds that brief, the Queen brings it back with context and a
    recommendation. You answer in her thread.
 4. The royalty carry on within that answer's scope. The Queen returns the
-   reviewed PR, verification results, and any remaining limits.
+   reviewed PR and the Emissary's verified outcome and links.
 
 Small changes can go through Build and Review; uncertain work starts with Plan.
 Findings go through Fix and fresh Review. Each project's own checks and delivery

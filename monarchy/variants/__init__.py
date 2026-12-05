@@ -9,8 +9,9 @@ ROOT = Path(__file__).with_name('t3')
 # Only these role-specific blocks may specialize portable routing. Immutable
 # rules and the owner's omission settings stay under the portable renderer.
 ROUTING_RULES = {
-    'queen': {'delivery.owner-review'},
-    'secretary': {'delivery.supervision'},
+    'queen': {'delivery.owner-review', 'voice.manual-steps', 'priority.owner-followup',
+              'conversation.owner-controls', 'voice.plain-language', 'review.visible-evidence'},
+    'secretary': {'delivery.supervision', 'priority.followup', 'coordination.owner-channel'},
     'worker': {'worker.report-route', 'delivery.worker-return'},
 }
 
@@ -50,4 +51,14 @@ def apply_fragment(role, selection, selected):
     profile_rule = 't3.issue-parent.' + role
     if len(markers) != len(blocks) or set(blocks) != ROUTING_RULES[role] | {profile_rule}:
         raise OrdersError('unexpected T3 routing rule')
-    return [(rule, blocks.get(rule, block)) for rule, block in selected] + [(profile_rule, blocks[profile_rule])]
+    result = []
+    for rule, block in selected:
+        text = blocks.get(rule, block)
+        if role == 'queen' and rule in {'invariant.backlog-admission', 'invariant.check-custody',
+                                        'invariant.one-writer', 'invariant.agent-names'}:
+            # Preserve each mandatory rule and identify the seat that performs
+            # these operational duties. The Queen receives verified outcomes.
+            marker, body = text.split('\n', 1)
+            text = marker + '\nThe Emissary enforces these duties through the responsible seats:\n' + body
+        result.append((rule, text))
+    return result + [(profile_rule, blocks[profile_rule])]

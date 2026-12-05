@@ -28,8 +28,8 @@ You can still peek into the other sessions whenever you like.
 
 | Role | What they do |
 | --- | --- |
-| Queen | Takes your requests, keeps the goal in view, and brings back results and decisions. |
-| [Emissary](roles/emissary.md) | Acts as the Queen’s assistant, assigning tasks, following up, arranging independent reviews, and managing handoffs. |
+| Queen | Takes your requests, keeps the goal in view, and conveys outcomes and links verified by the Emissary alongside decisions that need you. |
+| [Emissary](roles/emissary.md) | Owns operational supervision, coordination, verification and recovery through the responsible seats. |
 | 00 Agents | Write code, investigate problems, and review changes, each with an assignment and a separate workspace. |
 
 Each 00 Agent gets a name that says what it does: `00-tests`, `00-docs`,

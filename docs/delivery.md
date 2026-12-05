@@ -1,6 +1,6 @@
 # Supervise delivery through human review
 
-The Queen accepts informal intake and owns the outcome. The Emissary follows the project host through scoping, implementation, independent review, publication and human sign-off. A 00 Agent plans the change, diagnoses or reproduces the reported behavior when appropriate, implements it, tests it and resolves findings. The host follows the repository's own review, publication and privacy rules.
+The Queen accepts informal intake, presents human decisions and records outcomes. The Emissary owns operational supervision, coordination, verification and recovery through the project host. The Queen conveys the high-level outcome and links verified by the Emissary. A 00 Agent plans the change, diagnoses or reproduces the reported behavior when appropriate, implements it, tests it and resolves findings. The host follows the repository's own review, publication and privacy rules.
 
 ## Open or recover a board
 

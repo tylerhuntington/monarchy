@@ -85,7 +85,7 @@ class IssueParentTests(unittest.TestCase):
         self.pin(profile='t3')
         self.pin(self.project)
         expected = {
-            'queen': ("Verify the parent's packet via the Emissary", 'Recover the delivery board'),
+            'queen': ("The Emissary verifies the packet", "Verify the parent's packet"),
             'secretary': ('Follow up with that same parent', 'Monitor the published head, repair'),
             'worker': ('registers and owns the single native PR watch', 'Send routine reports to the recorded Emissary'),
         }

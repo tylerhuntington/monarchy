@@ -55,15 +55,15 @@ watcher, agent, or service.
 Start your chosen agent in that workspace and give it this instruction:
 
 > Act as the Queen using AGENTS.md and roles/queen.md. Set up the royalty for
-> the project I specify. Keep a leadership record, use an Emissary for
-> coordination, and follow each project's existing rules. Keep my requests,
+> the project I specify through the Emissary. Keep a leadership record. The
+> Emissary handles setup, supervision and verification. Keep my requests,
 > status updates, important decisions, and results in this conversation. Start
 > with one read-only task. Ask for missing project or model choices before dispatch.
 
 This authorizes setup of that Monarchy installation and the bounded task, not changes to every
 repository the agent can access. The Queen records the project, model choices,
-report route, and limits, then uses [the Conductor guide](conductor.md) to arrange
-the Emissary and task session. Monarchy does not install a service or hooks.
+report route and limits. The Emissary uses [the Conductor guide](conductor.md)
+to arrange the task session. Monarchy does not install a service or hooks.
 
 ## 3. Try one assignment
 
@@ -91,8 +91,8 @@ choice that needs your input. Routine questions and follow-ups stay with the roy
 
 When the 00 Agent finishes, the Emissary ingests its native report and checks the
 file references. Independent review ties the result to the exact source revision
-before it reaches the Queen's results inbox. The Queen returns the explanation
-and evidence in your conversation. Check that it answers the original request.
+before it reaches the Queen's results inbox. The Queen conveys the high-level explanation
+and links the Emissary verified. Check that it answers the original request.
 You should not need to relay a report or ask a
 second agent to pick up the work.
 
