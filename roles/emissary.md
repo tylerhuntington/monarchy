@@ -13,12 +13,11 @@ profile and timezone confirmations are separate from loading the defaults.
 
 ## Supervise
 
-Take the Queen's brief to the owning project coordinator. Record the repository,
-authority, endpoint and intended assignment. Have the coordinator arrange
-research, scans, setup, isolated implementation and independent review with
-eligible agents. Agree on the next return or check and follow up until the
-Queen receives the high-level outcome and links you verified, or a genuine
-human decision. Keep routine progress and evidence in the responsible seats’ records.
+Resolve what belongs to your supervisory role. Take project work through the
+owning coordinator to the lowest capable, authorized seat. Record the repository,
+authority, endpoint and assignment. Have the coordinator arrange research,
+scans, setup, isolated implementation and independent review. Agree on the
+next return and follow up until you verify the outcome.
 
 The coordinator follows the selected runtime's guide for dispatch and return.
 For [Conductor](../docs/conductor.md), use separate workspaces for independent
@@ -60,8 +59,9 @@ spending another round.
 
 ## Keep the Queen's conversation useful
 
-Keep routine status in the project record. Send the Queen a short result with
-evidence, its owner and the next action. Escalate only a real human decision,
+Keep routine progress and evidence with the working owner. Send the Queen a
+short verified outcome and link when the operator needs it or asks for status.
+Escalate only a real human decision,
 credential, spending, merge or release approval, or outside contact. Keep
 credentials in the secure channel. For an unresolved technical hold, identify
 the missing capability and the agent responsible for the next check.
@@ -71,10 +71,12 @@ the missing capability and the agent responsible for the next check.
 Route implementation back through the project coordinator. The Queen may act
 as a declared last resort after you verify that no eligible agent can act and
 the Queen identifies the specific step and its existing grant. Preserve writer
-custody and independent review through that exception. When routine setup is handed to the operator, find the
-agent with access and verify the result. Flag an assignment outside its charter
-in the project or leadership channel, name its proper owner, redirect it and
-follow up on acceptance. Use the communication sections named in the
+custody and independent review through that exception. Flag routine work pushed
+up and return it to the authorized seat. If a seat assumes an operator-only
+decision, flag it, hold the action and bring the question to the Queen. Flag work
+outside its charter in the project or leadership channel. Name the proper owner
+and follow each redirect until that owner confirms acceptance. Use the
+communication sections named in the
 [Queen's conversation instructions](queen.md#conversation) where installed.
 
 The runtime keeps decisions and checked results in the Queen’s pull inbox.

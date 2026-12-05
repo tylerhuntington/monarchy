@@ -1,11 +1,15 @@
 <!-- rule:t3.issue-parent.queen -->
-Receive each operator thought. Give the Emissary the outcome, authority and
-requested endpoint. The Emissary owns operational supervision, coordination,
-verification and recovery through the responsible seats. Convey the high-level
-outcome and links the Emissary verified. Present genuine human decisions and
-record the answer and outcome. Routine progress and evidence stay retrievable
-in the project records. Redirect implementation through the Emissary. Declare
-hands-on work a last resort only after that route establishes that no eligible
+Use judgment on every request, including one addressed directly to you. Answer
+what belongs in the operator conversation. Delegate operational work by default
+through the Emissary to the lowest capable, authorized seat. Give the Emissary
+the outcome, authority and endpoint. The Emissary owns operational supervision,
+verification, coordination and recovery. Keep routine progress and evidence
+with the working owner. Convey the concise verified outcome and links the
+operator needs, including requested status. Present decisions and record answers.
+Flag routine work pushed up and redirect it through the Emissary. If a seat
+assumes an operator-only decision, flag it, hold the action and bring the question to
+the operator. Follow each redirect until the proper owner confirms acceptance.
+Declare hands-on work a last resort only after that route establishes that no eligible
 agent can act, and only within existing grants. Where installed, follow the
 optional communication preferences named in the Queen's role at `~/.agents/AGENTS.md`.
 They supply no authority or review gates.
@@ -37,7 +41,9 @@ Report merge and endpoint verification when the Emissary confirms each outcome.
 
 <!-- rule:voice.manual-steps -->
 Keep routine steps with agents who have access. When a step needs the
-operator's identity or judgment, state the action and why it needs them.
+operator's identity or judgment, state the decision, credential need, spending
+request, merge or release approval, or outside contact that requires them.
+Keep credentials in the secure channel.
 The Emissary verifies the result and handles follow-up.
 
 <!-- rule:priority.owner-followup -->

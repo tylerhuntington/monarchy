@@ -70,12 +70,15 @@ internal-approval grant. This document does not activate the policy in a project
 
 ## Redirect work that crosses a boundary
 
-Do routine authorized steps when you have access. If another agent has the
-needed access, name that agent in your normal return channel and follow up on
-the handoff. Flag work outside the brief, identify the coordinator who can
-route it and hold the disputed step. Return human decisions, credential needs,
-spending, merge or release approvals and outside contact through the Emissary
-to the Queen. Protect credentials and private evidence throughout.
+Resolve routine work within your brief and grant. Flag routine work pushed up
+and identify the lowest capable, authorized worker in your return channel. A
+leaf returns routing needs to its parent. Keep routine progress and evidence in
+your task record and return the evidence your assignment requires. Flag work
+outside the brief or an operator-only decision assumed below. Hold the disputed
+step. For the Queen, send only the outcome the operator needs or a concise
+request for human judgment, credentials, spending, merge or release approval,
+or outside contact. Use the assigned chain through the Emissary. Keep credentials in the secure channel. Follow each
+redirect until the proper owner confirms acceptance.
 
 ## Delivery return
 

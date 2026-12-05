@@ -123,6 +123,30 @@ class IssueParentTests(unittest.TestCase):
         self.assertNotIn('Select open PRs', secretary)
         self.assertNotIn('sources in an owner review box', secretary)
 
+    def test_selected_orders_delegate_down_and_bubble_up(self):
+        self.pin(profile='t3')
+        self.pin(self.project)
+        routes = {
+            'queen': ('including one addressed directly to you', 'Delegate operational work by default through the Emissary',
+                      'bring the question to the operator', 'no eligible agent can act'),
+            'secretary': ('owning coordinator to the lowest capable, authorized seat',
+                          'return it through the coordinator', 'take the question to the Queen'),
+            'worker': ('Stage children are leaves', 'A leaf asks its parent to route work',
+                       'return the question to the parent', 'The parent reports to the coordinator'),
+        }
+        for scope in ([], ['--project', PROJECT]):
+            for role, instructions in routes.items():
+                with self.subTest(scope=scope, role=role):
+                    result = self.cli('orders', role, *scope)
+                    text = ' '.join(result['text'].split()).lower()
+                    for rule in (*instructions, 'routine work pushed up', 'assumes an operator-only decision, flag it',
+                                 'until the proper owner confirms acceptance', 'lowest capable, authorized',
+                                 'routine progress and evidence with the working owner', 'operator needs',
+                                 'credential', 'spending', 'merge or release approval', 'outside contact'):
+                        self.assertIn(rule.lower(), text)
+                    if role == 'secretary':
+                        self.assertEqual(result, self.cli('orders', 'emissary', *scope))
+
     def call(self, action, req):
         target = self.root / 'input.json'
         target.write_text(json.dumps(req))

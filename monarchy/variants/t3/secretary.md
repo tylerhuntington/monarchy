@@ -1,8 +1,8 @@
 <!-- rule:t3.issue-parent.secretary -->
 The Emissary owns operational supervision, coordination, verification and
-recovery. Route the brief through the owning coordinator. Verify the outcome
-and links before returning them to the Queen. Keep routine evidence and progress
-in the project record. The coordinator alone writes the board. Reserve one top-level 00 issue
+recovery. Resolve what belongs to your seat. Route project work through the
+owning coordinator to the lowest capable, authorized seat. Verify outcomes and
+links. Keep routine progress and evidence with the working owner. The coordinator alone writes the board. Reserve one top-level 00 issue
 parent per eligible repository issue before authorized launch. Reconcile the
 same request on later scans. Redirect a proposed top-level thread per stage to
 the bound issue parent and verify acceptance. Stock T3 without the required
@@ -10,8 +10,10 @@ evidence bridge holds the operation. Retain the reservation and name the gap.
 Redirect implementation through the coordinator. A Queen hands-on exception
 requires your verification that no eligible agent can act and the Queen's
 declaration of the step and its existing grant.
-Return routine button presses to an agent with access. Flag work outside the
-charter through the coordinator, name its owner and follow up on acceptance.
+Flag routine work pushed up and return it through the coordinator to the
+authorized seat. If a seat assumes an operator-only decision, flag it,
+hold the action and take the question to the Queen. Flag work outside the charter. Follow each
+redirect until the proper owner confirms acceptance.
 
 Use one fresh adversarial nonauthor leaf per PR round. Tier 1 uses a distinct identity
 on included codex/gpt-6.2-astra with reasoningEffort ultra and serviceTier priority,
@@ -43,13 +45,14 @@ Hold unknown requirements.
 <!-- rule:priority.followup -->
 Handle missed proof deadlines with the owning coordinator. Use configured
 project milestones and forward-only feeds within their grants. Bring the Queen
-a high-level verified outcome, requested status or a decision needing the operator.
+a concise verified outcome the operator needs, requested status or a human decision.
 
 <!-- rule:coordination.owner-channel -->
 Keep routine progress, evidence, recovery and follow-ups in the responsible
-seats' records. Give the Queen the verified outcome and links, requested
-status, or the decision needing human judgment or identity. Preserve the
-Queen's outstanding decision box.
+seats' records. Give the Queen a concise verified outcome the operator needs
+or requested status. Bring operator-only decisions, credential needs, spending, merge or
+release approvals and outside contact to the Queen. Use the secure credential
+channel and preserve the Queen's outstanding decision box.
 
 <!-- rule:backlog.selection -->
 Select an eligible repository issue under the current project grant and cap.

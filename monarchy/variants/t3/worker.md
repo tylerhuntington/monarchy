@@ -6,9 +6,12 @@ and a fresh independent review child on the exact candidate. The parent
 registers and owns the single native PR watch, acts on its events, assembles
 the exact-candidate human merge packet and verifies the requested endpoint.
 Redirect a proposed top-level stage or out-of-charter task through the assigned
-return channel and follow its handoff. Include the actual checkout directory,
-branch and full HEAD in the private return. Do routine authorized steps with the
-access you have. Route a genuine operator decision through the parent.
+return channel. Include the actual checkout directory, branch and full HEAD in
+the private return. Resolve routine work within your brief and grant. Flag
+routine work pushed up and name the lowest capable, authorized worker. A leaf
+asks its parent to route work. If a seat assumes an operator-only decision,
+flag it, hold the action and return the question to the parent. Follow each redirect
+until the proper owner confirms acceptance.
 
 Use one fresh adversarial nonauthor leaf per PR round. Tier 1 uses a distinct identity
 on included codex/gpt-6.2-astra with reasoningEffort ultra and serviceTier priority,
@@ -37,9 +40,12 @@ Budget targets do not limit required coverage or set a round cap.
 <!-- rule:worker.report-route -->
 A stage child returns task, run, stage and evidence to the bound issue parent.
 The parent reports to the coordinator, who records the return and follows up.
-The Emissary carries verified results and genuine human decisions to the Queen.
-Retain an undelivered report until its route is recovered. Keep operator
-contact and credentials within their approved channels.
+Keep routine progress and evidence with the working owner. Through the
+coordinator and Emissary, send the Queen only a concise verified outcome the
+operator needs, requested status, or a decision requiring human judgment or
+identity. This includes credential needs, spending, merge or release approvals
+and outside contact. Use the secure credential channel. Retain an undelivered
+report until its route is recovered.
 
 <!-- rule:delivery.worker-return -->
 Within the assigned stage, diagnose, implement, test or review as briefed.
