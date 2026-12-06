@@ -102,6 +102,8 @@ def reserve_dispatch(records,operation,*,backlog_snapshot=None,idle_source=None)
     grant=None
     if task['metadata'].get('backlog') is not None:
         grant=_backlog_task(records,task,backlog_snapshot=backlog_snapshot,fresh=True)
+        from .priorities import placement
+        placement(records,task,task['metadata']['backlog']['candidate'])
     branch=fields['writer_branch']
     db=records._connection
     if db.execute("SELECT 1 FROM dispatch_reservations WHERE project=? AND state='held' AND legacy=1 LIMIT 1",
@@ -173,6 +175,9 @@ def worker_admission_check(records,operation,*,backlog_snapshot=None,now=None):
     if reservation['payload']['grant_id'] is not None:
         grant=_backlog_task(records,task,backlog_snapshot=backlog_snapshot,
                             fresh=operation['operation_id']==reservation['operation_id'])
+        if operation['operation_id']==reservation['operation_id']:
+            from .priorities import placement
+            placement(records,task,task['metadata']['backlog']['candidate'],reservation=reservation['reservation_id'])
         if (grant['grant_id']!=reservation['payload']['grant_id']
                 or task['metadata']['backlog']['candidate']['candidate_id']!=reservation['payload']['candidate_id']):
             raise Conflict('backlog grant or candidate differs from writer custody')
@@ -312,7 +317,7 @@ def policy(records, project, *, current=False):
             held.append(key)
     if current and held:
         raise Conflict('backlog configuration is held')
-    frozen={'pin_id':pin_id,'defaults_digest':defaults_digest(),
+    frozen={'pin_id':pin_id,'defaults_digest':defaults_digest(config),
             'effective_digest':digest({k:v for k,v in config.items() if not k.startswith('royalty.')}),
             'source_digest':source_digest(),
             'qualification':'pinned' if pin_id else 'legacy-unpinned'}

@@ -153,7 +153,7 @@ class Preferences:
         except RecordError:
             prior = None
         current = self.records.latest_pin() if self.records.has_pins() else None
-        signatures = {'owner': owner, 'project': project, 'defaults_digest': defaults_digest(),
+        signatures = {'owner': owner, 'project': project, 'defaults_digest': defaults_digest(config),
                       'orders': {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}}
         owner_change = current is not None and current['payload']['owner'] != owner
         if not owner_change:
@@ -206,7 +206,7 @@ class Preferences:
         config = self._candidate(owner, project)
         repository = config['project.repository']['value'] or ''
         payload = {'owner': owner, 'project': project, 'monarchy_revision': monarchy_revision,
-                   'defaults_digest': defaults_digest(), 'effective_digest': digest(config),
+                   'defaults_digest': defaults_digest(config), 'effective_digest': digest(config),
                    'orders': {role: render(role, config)['sha256'] for role in ('queen', 'secretary', 'worker')},
                    'owner_message': owner_message}
         def approve():
@@ -225,7 +225,7 @@ class Preferences:
         payload = pin['payload']
         config = self._candidate(payload['owner'], payload['project'])
         drift = []
-        if payload['defaults_digest'] != defaults_digest(): drift.append('defaults')
+        if payload['defaults_digest'] != defaults_digest(config): drift.append('defaults')
         if payload['effective_digest'] != digest(config): drift.append('effective-config')
         if payload['orders'] != {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}:
             drift.append('standing-orders')

@@ -536,6 +536,8 @@ class Delivery:
         facts = copy.deepcopy(req['classifications'])
         # Validate *all* classifications before enriching them with durable board ownership.
         inventory = {item['number']: item for item in source['items']}
+        if config.get('ranking.home',{}).get('value') and len(inventory)!=len(source['items']):
+            raise Conflict('delivery journal requires unique GitHub tracking numbers per project')
         holds = {}
         if snapshot is not None:
             seen_at = datetime.fromisoformat(_at(snapshot.get('observed_at')))
@@ -784,6 +786,7 @@ class Delivery:
                 or capabilities.get(str(fact['reference']['number']), capability) in pending
             ):
                 fact['ownership'] = 'owned'
+        pool_slots = [lane.get('pool') for lane in self._lanes(project) if lane['state'] in CHARGED]
         while True:
             result = (
                 select(snapshot, config, facts)
@@ -804,6 +807,13 @@ class Delivery:
             ):
                 continue
             validate_candidate(candidate, snapshot, config=config)
+            ranked=candidate['selection'].get('ranking')
+            if ranked is not None:
+                placement=ranked[candidate['kind']+':'+str(number)]
+                pool=placement['pool']
+                if pool_slots.count(pool)+pool_slots.count(None)>=placement['free']:
+                    continue
+                pool_slots.append(pool)
             branches.add('refs/heads/' + candidate['branch'])
             aliases = _identities({'number': number}, graph) - {number}
             for related in facts:
@@ -828,6 +838,8 @@ class Delivery:
                 'wake': req['wake'],
                 'event': req['event'],
             }
+            if ranked is not None:
+                lane['pool']=pool
             previous = self.db.execute(
                 'SELECT 1 FROM delivery_lanes WHERE project=? AND number=?', (project, number)
             ).fetchone()

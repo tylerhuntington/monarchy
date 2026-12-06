@@ -411,7 +411,7 @@ def _policy(config):
     return result
 
 
-def _classifications(snapshot, values):
+def _classifications(snapshot, values, *, ranking=False):
     if type(values) is not list or len(values)>MAX_REFERENCES:
         raise RecordError('backlog classification exceeds its bound')
     known = {(r['kind'],r['number']) for r in snapshot['references']}
@@ -426,7 +426,8 @@ def _classifications(snapshot, values):
         for field in ('wanted','dependencies_complete'):
             if value[field] is not None and type(value[field]) is not bool:
                 raise RecordError('backlog classification certainty is invalid')
-        if value['bucket'] is not None and value['bucket'] not in KEYS['backlog.selection_order']['default']:
+        buckets = KEYS['backlog.selection_order']['default'] + (['close-out','acceptance'] if ranking else [])
+        if value['bucket'] is not None and value['bucket'] not in buckets:
             raise RecordError('backlog classification category is invalid')
         if type(value['ownership']) is not str or value['ownership'] not in {'clear','owned','unknown'}:
             raise RecordError('backlog ownership classification is invalid')
@@ -468,8 +469,17 @@ def owns_open_links(item, continuation, branch):
 def select(snapshot, config, classifications, *, continuation=None):
     """Select the next eligible item in this exact scope; grant no authority."""
     source = _snapshot(snapshot)
+    return _select(source,config,classifications,continuation)
+
+
+def _select(source,config,classifications,continuation,ranking=None,at=None):
     policy = _policy(config)
-    facts = _classifications(source,classifications)
+    enabled=bool(config.get('ranking.home',{}).get('value'))
+    order=list(policy['selection_order'])
+    if enabled or ranking is not None:
+        idx=order.index('open-prs')+1
+        order[idx:idx]=['close-out','acceptance']
+    facts = _classifications(source,classifications,ranking=enabled or ranking is not None)
     eligible,held = [],[]
     for item in source['items']:
         reference={'kind':item['kind'],'number':item['number']}
@@ -524,14 +534,33 @@ def select(snapshot, config, classifications, *, continuation=None):
         if reasons:
             held.append({'reference':reference,'reasons':sorted(reasons)})
             continue
-        rank=[policy['selection_order'].index(fact['bucket']),fact['priority'],fact['size'],
+        rank=[order.index(fact['bucket']),fact['priority'],fact['size'],
               item['kind'],item['number']]
         branch=item['branch'] if item['kind']=='pull-request' else fact['planned_branch']
         eligible.append((rank,item,fact,branch))
+    if enabled:
+        from .priorities import selection_order
+        ranking = selection_order(config,source,[fact['reference'] for _,_,fact,_ in eligible],held,continuation,at=at)
+    if ranking is not None:
+        qualified = []
+        for rank,item,fact,branch in eligible:
+            key = item['kind']+':'+str(item['number'])
+            receipt=ranking.get(key,{'held':['ranker-not-ready']})
+            reasons=receipt.get('held',[])
+            if not reasons and fact['bucket'] in ('close-out','acceptance') and fact['bucket']!=receipt['bucket']:
+                reasons=['category-source-mismatch']
+            if reasons:
+                held.append({'reference':fact['reference'],'reasons':reasons})
+            else:
+                rank[0]=order.index(receipt['bucket'] or fact['bucket'])
+                qualified.append(([receipt['index'],*rank],item,fact,branch))
+        eligible = qualified
     if not eligible:
         return {'candidate':None,'held':held}
     rank,item,fact,branch=min(eligible,key=lambda value:value[0])
     selection={'snapshot':source,'classifications':[facts[k] for k in sorted(facts)],'policy':policy}
+    if ranking is not None:
+        selection['ranking'] = copy.deepcopy(ranking)
     if continuation is not None:
         selection['continuation'] = copy.deepcopy(continuation)
     candidate={key:copy.deepcopy(item[key]) for key in ('repository','kind','number','node_id',
@@ -553,8 +582,10 @@ def validate_frozen_candidate(candidate, *, config=None):
         frozen_config={key:{'value':policy[name]} for name,key in POLICY_KEYS.items()}
         if config is not None and _policy(config)!=policy:
             raise Conflict('backlog selection policy changed')
-        expected=select(source,frozen_config,selection['classifications'],
-                        continuation=selection.get('continuation'))['candidate']
+        if config is not None and bool(config.get('ranking.home',{}).get('value'))!=('ranking' in selection):
+            raise Conflict('ranking configuration changed')
+        expected=_select(source,frozen_config,selection['classifications'],selection.get('continuation'),
+                         selection.get('ranking'))['candidate']
         if expected is None or _payload(expected)!=_payload(candidate):
             raise Conflict('backlog candidate differs from its frozen selection')
     except (KeyError,TypeError,IndexError):
@@ -579,4 +610,14 @@ def validate_candidate(candidate, fresh_snapshot, *, config=None, now=None):
         raise Conflict('backlog source read receipt is stale or from the future')
     if _snapshot(fresh_snapshot)!=frozen['selection']['snapshot']:
         raise Conflict('backlog source changed before admission')
+    if 'ranking' in frozen['selection']:
+        saved = frozen['selection']
+        if config is None:
+            raise Conflict('ranked admission requires current project configuration')
+        checked=_select(saved['snapshot'],config,saved['classifications'],saved.get('continuation'),at=current)
+        if checked['candidate']!=frozen:
+            for row in checked['held']:
+                if row['reference']=={'kind':frozen['kind'],'number':frozen['number']}:
+                    raise Conflict('ranked dispatch held: '+', '.join(row['reasons']))
+            raise Conflict('ranking eligibility, placement or source changed before admission')
     return frozen
