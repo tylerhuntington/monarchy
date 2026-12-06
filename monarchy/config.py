@@ -128,6 +128,14 @@ KEYS = {
 }
 
 
+# Optional project settings have no effect on previously pinned defaults.
+OPTIONAL = {
+    'ranking.home': _project(None, 'text', maximum=1024, nullable=True),
+    'ranking.queue_hold.mode': _project('classify', 'choice', choices=('classify','gate','hold')),
+}
+KEYS.update(OPTIONAL)
+
+
 def canonical_key(key):
     """Accept restrictions recorded under their original names."""
     return {'court.paused': 'royalty.paused', 'court.stopped': 'royalty.stopped',
@@ -340,6 +348,8 @@ def resolve(project=None, owner=None, overrides=None):
                for layer, value in inputs.items()}
     result = {}
     for key, spec in KEYS.items():
+        if key in OPTIONAL and key not in checked['project']:
+            continue
         entry = {'value': copy.deepcopy(spec['default']), 'layers': ['defaults'], 'why': {}}
         for layer in LAYERS:
             source = checked[layer]
@@ -366,9 +376,9 @@ def resolve(project=None, owner=None, overrides=None):
     return result
 
 
-def defaults_digest():
+def defaults_digest(config=None):
     """Pin both default values and validation policy, including invariant floors."""
-    data = json.dumps({'keys': KEYS, 'invariants': INVARIANTS}, sort_keys=True,
+    data = json.dumps({'keys': {k:v for k,v in KEYS.items() if k not in OPTIONAL or k in (config or {})}, 'invariants': INVARIANTS}, sort_keys=True,
                       separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 

@@ -54,6 +54,8 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--state', help='private SQLite path outside the source checkout')
     commands = p.add_subparsers(dest='command', required=True)
+    from .priorities import register
+    register(commands)
     config = commands.add_parser('config', help='validate, preview or pin royalty preferences')
     actions = config.add_subparsers(dest='config_action', required=True)
     check = actions.add_parser('check')
@@ -216,6 +218,14 @@ def main(argv=None):
     p = parser()
     args = p.parse_args(argv)
     try:
+        if args.command in ('priorities','dispatcher'):
+            from .priorities import run
+            from .records import Conflict
+            try:
+                output(run(args))
+            except Conflict as exc:
+                p.exit(1,str(exc)+'\n')
+            return
         if args.command == 'rearm-settings':
             from .rearm import settings_snippet as rearm_settings
             output(rearm_settings(args.script, args.state_path, args.project, args.secretary_session))
