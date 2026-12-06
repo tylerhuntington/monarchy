@@ -359,10 +359,11 @@ class IssueParentTests(unittest.TestCase):
                       merge_commit='c'*40, merge_ref='observed')
         self.call('return', self.stage('ship', 'return', merged))
         self.assertNotIn('verified_endpoint', self.lane()['issue_parent'])
-        self.call('admit', self.stage('verify'))
+        proof = dict(pr=12, execution_mode='read-only')
+        self.call('admit', self.stage('verify', **proof))
         with self.assertRaises(SystemExit):
-            self.call('return', self.stage('verify', 'return', endpoint='other'))
-        self.call('return', self.stage('verify', 'return'))
+            self.call('return', self.stage('verify', 'return', endpoint='other', **proof))
+        self.call('return', self.stage('verify', 'return', **proof))
         self.assertEqual(self.lane()['issue_parent']['verified_endpoint'], 'native-result')
 
     def scan_merged_pr(self, branch='work/item-1'):
@@ -483,8 +484,29 @@ class IssueParentTests(unittest.TestCase):
         return self.cli('backlog', 'apply', box['decision_id'])['grant_id']
 
     def test_external_endpoint_checks_current_grant_at_admission_and_return(self):
-        proof = self.external_merge_from_reserved_review(0)
-        previous = self.lane()['grant']
+        self.external_merge_from_reserved_review(0)
+        self.check_post_merge_endpoint_authority()
+
+    def test_approved_endpoint_checks_current_grant_at_admission_and_return(self):
+        self.publish_for_review()
+        decision = self.qualified_round()
+        answer = self.root / 'merge-answer.json'
+        answer.write_text('{"accept":true}')
+        approved = self.cli('answer', decision['decision_id'], str(answer), '--revision', '1',
+                            '--owner-message', 'approve-exact-pair')
+        self.call('admit', self.stage('ship'))
+        merge = dict(kind='merged', approved_head=delivery.HEAD, approved_base=delivery.BASE, pr=12,
+                     merge_commit='c'*40, merge_ref='owner-approved-merge')
+        self.call('return', self.stage('ship', 'return', merge))
+        self.check_post_merge_endpoint_authority()
+        self.assertEqual(self.lane()['decision_id'], approved['decision_id'])
+        self.assertEqual(self.records.get_decision(approved['decision_id']), approved)
+
+    def check_post_merge_endpoint_authority(self):
+        proof = dict(pr=12, execution_mode='read-only')
+        before = self.lane()
+        previous = before['grant']
+        self.assert_endpoint_policy_hold('admit', proof, 6)
         self.renew_scope([2], 2)
         self.call('refill', self.request('refill', **self.inputs([2])))
         with self.assertRaises(SystemExit):
@@ -492,25 +514,69 @@ class IssueParentTests(unittest.TestCase):
         self.cli('backlog', 'revoke', PROJECT, '--owner-message', 'withdraw')
         with self.assertRaises(SystemExit):
             self.call('admit', self.stage('verify', **proof))
-        admitted_grant = self.renew_scope(None, 2)
+        admitted_grant = self.renew_scope([1], 2)
         self.call('refill', self.request('refill', **self.inputs([1])))
-        self.call('admit', self.stage('verify', **proof))
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.assert_endpoint_readback_required('admit', proof)
+        busy = self.stage('verify', **proof)
+        self.events[busy['event']]['occupied'].extend(['busy-1', 'busy-2'])
+        with self.assertRaises(SystemExit):
+            self.call('admit', busy)
+        self.cli('control', 'pause', '--owner-message', 'pause-admission')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', **proof))
+        self.resume_delivery('resume-admission')
+        admitted = self.call('admit', self.stage('verify', **proof))
+        reopened = json.loads(subprocess.check_output(
+            [sys.executable, '-m', 'monarchy', '--state', str(self.db), 'delivery', 'state', PROJECT]))
+        self.assertEqual(reopened['lanes'][0]['stage_assignment'], admitted['assignment'])
+        self.assertEqual(reopened['lanes'][0]['endpoint_admission_grant'], admitted_grant)
+        self.assert_endpoint_policy_hold('return', proof, 5)
         self.cli('backlog', 'revoke', PROJECT, '--owner-message', 'withdraw-before-return')
         with self.assertRaises(SystemExit):
             self.call('return', self.stage('verify', 'return', **proof))
         self.renew_scope([2], 3)
         with self.assertRaises(SystemExit):
             self.call('return', self.stage('verify', 'return', **proof))
-        verified_grant = self.renew_scope([1], 3)
-        self.call('return', self.stage('verify', 'return', **proof))
+        verified_grant = self.renew_scope(None, 3)
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.assert_endpoint_readback_required('return', proof)
+        self.cli('control', 'pause', '--owner-message', 'hold-verification')
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', **proof))
+        self.resume_delivery()
+        result = self.stage('verify', 'return', **proof)
+        self.call('return', result)
+        self.assertTrue(self.call('return', result)['replayed'])
         lane = self.lane()
         receipt = self.cli('delivery', 'state', PROJECT)['stage_returns'][-1]
         self.assertEqual((receipt['original_grant'], receipt['admission_grant'], receipt['verification_grant']),
                          (previous, admitted_grant, verified_grant))
         self.assertEqual(lane['grant'], previous)
-        self.assertEqual(lane['merge_ref'], 'external-receipt')
-        self.assertEqual(lane['approval'], 'no-matching-owner-approval')
+        for key in ('state', 'approval', 'pr', 'head', 'base', 'merge_ref', 'merge_commit', 'decision_id'):
+            self.assertEqual(lane.get(key), before.get(key))
         self.assertEqual(lane['issue_parent']['verified_endpoint'], 'native-result')
+        self.assertEqual(lane['issue_parent']['verified_candidate'],
+                         {k: before[k] for k in ('head', 'base', 'merge_commit')})
+
+    def assert_endpoint_policy_hold(self, action, proof, cap):
+        policy = self.root / 'project-cap.json'
+        policy.write_text(json.dumps({'backlog.builder_cap': cap}))
+        self.cli('config', 'override', 'backlog.builder_cap', str(policy),
+                 '--project', PROJECT, '--owner-message', 'policy-change-' + action)
+        self.assertIn('grant-configuration-changed', self.cli('backlog', 'state', PROJECT)['held_reasons'])
+        self.native['orders_sha256'] = self.cli('orders', 'worker', '--project', PROJECT)['sha256']
+        with self.assertRaises(SystemExit):
+            self.call(action, self.stage('verify', action, **proof))
+
+    def assert_endpoint_readback_required(self, action, proof):
+        before = self.cli('delivery', 'state', PROJECT)
+        for change in (dict(parent='sibling'), dict(repository='example/other'), dict(issue=2), dict(pr=13),
+                       dict(endpoint='production'), dict(head='e'*40), dict(base='f'*40), dict(merge_commit='d'*40),
+                       dict(execution_mode='writer'), dict(authority_verified=False), dict(authority_verified=None)):
+            with self.subTest(action=action, change=change), self.assertRaises(SystemExit):
+                self.call(action, self.stage('verify', action, **{**proof, **change}))
+        self.assertEqual(self.cli('delivery', 'state', PROJECT), before)
 
     def test_capability_recovery_preserves_bound_parent_before_first_child(self):
         self.activate()

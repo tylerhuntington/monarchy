@@ -8,6 +8,7 @@ from . import t3_readback, t3_review
 # The existing delivery lane owns capacity, source, PR, grant and decision.
 # Native stage receipts supply immutable ancestry alongside that evolving state.
 ENDPOINT_STATES = {'human-review', 'merged'}
+MERGED_STATES = {'merged', 'externally-merged'}
 STATES = {
     'reproduce': {'selected'}, 'diagnose': {'selected'}, 'plan': {'selected'},
     'implement': {'selected'}, 'test': {'selected', 'awaiting-review'}, 'review': {'review-reserved'},
@@ -113,20 +114,20 @@ def _assignment(lane, req, evidence, binding):
 
 
 def _verify_candidate(lane, native):
-    pair = lane if lane['state'] in {'merged', 'externally-merged'} else lane.get('local_candidate') or lane
+    pair = lane if lane['state'] in MERGED_STATES else lane.get('local_candidate') or lane
     if not pair.get('head') or not pair.get('base') or any(
             native.get(k) != pair[k] for k in ('head', 'base')):
         raise Conflict('native stage differs from the current head and base')
 
 
 def _check_endpoint(lane, binding, native):
-    external = lane['state'] == 'externally-merged'
-    required_state = 'merged' if external else lane['state']
+    post_merge = lane['state'] in MERGED_STATES
+    required_state = 'merged' if post_merge else lane['state']
     if (binding['endpoint_state'] != required_state or native.get('endpoint') != binding['endpoint']
             or native.get('merge_commit') != lane.get('merge_commit')):
         raise Conflict('verification requires the requested endpoint and actual merge revision')
-    if external and (native.get('execution_mode') != 'read-only' or _number(native.get('pr')) != lane['pr']):
-        raise Conflict('external merge verification requires read-only custody of the recorded PR')
+    if post_merge and (native.get('execution_mode') != 'read-only' or _number(native.get('pr')) != lane['pr']):
+        raise Conflict('post-merge verification requires read-only custody of the recorded PR')
 
 
 def _check_stage_custody(board, project, lane, native):
@@ -141,14 +142,15 @@ def _check_stage_custody(board, project, lane, native):
         raise Conflict('stage overlaps existing dispatch custody')
 
 
-def _external_endpoint_grant(lane, grant):
+def _post_merge_endpoint_grant(lane, grant):
     # The recorded merge ends source selection. The bound issue still needs
     # current authority for its requested endpoint. Preserve the original grant.
     scope = grant['payload']['references']
     if (scope is not None and {'kind': 'issue', 'number': lane['number']} not in scope
-            or lane.get('approval') != 'no-matching-owner-approval' or not lane.get('merge_ref')
+            or (lane['state'] == 'externally-merged' and lane.get('approval') != 'no-matching-owner-approval')
+            or not lane.get('merge_ref')
             or lane.get('dispatch_session')):
-        raise Conflict('external endpoint requires current issue authority and settled custody')
+        raise Conflict('post-merge endpoint requires current issue authority and settled custody')
     return grant['grant_id']
 
 
@@ -157,9 +159,8 @@ def _admit(board, project, req, lane, evidence, binding):
     _orders(board, project, native)
     session, stage = assignment['thread'], assignment['stage']
     grant = board._grant(project)
-    external_verify = stage == 'verify' and lane['state'] == 'externally-merged'
-    if external_verify:
-        lane['endpoint_admission_grant'] = _external_endpoint_grant(lane, grant)
+    if stage == 'verify' and lane['state'] in MERGED_STATES:
+        lane['endpoint_admission_grant'] = _post_merge_endpoint_grant(lane, grant)
     elif (lane['grant'] != grant['grant_id'] or lane.get('grant_hold')
           or lane.get('eligibility_holds') or lane.get('unapproved_merge_seen')):
         raise Conflict('stage requires an eligible source under the current grant')
@@ -337,9 +338,9 @@ def _return(board, project, req, lane, evidence, binding):
         _text(observation['evidence'], 'stage result')
         if stage == 'verify':
             _check_endpoint(lane, binding, native)
-            if lane['state'] == 'externally-merged':
+            if lane['state'] in MERGED_STATES:
                 _check_stage_custody(board, project, lane, native)
-                endpoint_grant = _external_endpoint_grant(lane, board._grant(project))
+                endpoint_grant = _post_merge_endpoint_grant(lane, board._grant(project))
             binding['verified_candidate'] = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
             binding['verified_endpoint'] = observation['evidence']
     provenance = lane.pop('stage_provenance', None)
@@ -358,7 +359,7 @@ def _return(board, project, req, lane, evidence, binding):
     receipt = {'assignment': assignment, 'parent': binding['thread'], 'number': lane['number'],
                'event': req['event'], 'wake': req['wake'], 'observation': observation,
                'result_digest': native['result_digest']}
-    if stage == 'verify' and lane['state'] == 'externally-merged':
+    if stage == 'verify' and lane['state'] in MERGED_STATES:
         receipt['original_grant'] = lane['grant']
         # Older admissions required equality with the terminal lane's original grant.
         receipt['admission_grant'] = lane.pop('endpoint_admission_grant', lane['grant'])
