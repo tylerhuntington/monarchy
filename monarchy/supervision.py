@@ -15,6 +15,28 @@ def identity(kind, value):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, 'monarchy:' + kind + ':' + value))
 
 
+def answer_operation_id(decision_id, revision):
+    return identity('answer-operation', decision_id + ':' + str(revision))
+
+
+def has_outstanding_worker_work(records):
+    """Evaluate the original route under the installation pin's write lock."""
+    db = records._connection
+    royalty = Royalty(records)
+    tasks = db.execute("""SELECT task_id, generation, json_extract(metadata,'$.execution_mode') AS mode
+        FROM tasks WHERE json_type(metadata,'$.binding')='object'""")
+    for task in tasks:
+        action = royalty.status(task['task_id'])['next_action']
+        if action not in {'report_result', 'continue_assignment'}:
+            return True
+        if action == 'continue_assignment' and task['mode'] == 'read-only':
+            key = task['task_id'] + ':' + str(task['generation'])
+            if db.execute("SELECT 1 FROM operations WHERE operation_id=? AND state='confirmed'",
+                          (identity('dispatch-operation', key),)).fetchone():
+                return True
+    return False
+
+
 def agent_name(descriptor):
     """Make a readable display name; task and native session identities stay intact."""
     if not isinstance(descriptor, str):
@@ -41,6 +63,8 @@ class Royalty:
 
     def tick(self, task_id, *, actor='secretary', limit=100):
         """Persist each disposition before consuming its exact claimed event."""
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         actor = 'secretary' if actor == 'emissary' else actor
         claim = self.records.claim_events(actor, task_id, limit=limit)
         if claim is None:
@@ -78,22 +102,26 @@ class Royalty:
 
     def ingest(self, task_id, native_event_id):
         """Receive a report using native identity, never shared checkout files."""
-        if self.transport is None:
-            raise RecordError('a native transport is required')
-        task = self.records.get_task(task_id)
-        meta = routing_metadata(task['metadata'])
-        binding = meta['binding']
-        member = {**binding, 'royalty_id': meta['royalty_id'], 'task_id': task_id,
-                  'attempt_id': str(task['generation']), 'role': 'worker'}
-        result = self.transport.accept_report(native_event_id, meta['royalty_id'],
-                                               meta['emissary_binding'], {task['owner']: member})
-        envelope = result['envelope']
-        report = envelope['report']
-        from .conversation import effective_config, lint_text
-        lint_text(report['summary'], effective_config(self.records, task['repository']), 'reports')
-        kind = 'completed' if report['status'] == 'complete' else report['status']
-        return self.records.record_event(envelope['report_id'], task_id, task['generation'],
-                                         task['owner'], kind, report)
+        from .issue_parent import require_portable_transport
+        # The bounded native read and its receipt use the same write lock as profile selection.
+        with self.records._transaction():
+            require_portable_transport(self.records)
+            if self.transport is None:
+                raise RecordError('a native transport is required')
+            task = self.records.get_task(task_id)
+            meta = routing_metadata(task['metadata'])
+            binding = meta['binding']
+            member = {**binding, 'royalty_id': meta['royalty_id'], 'task_id': task_id,
+                      'attempt_id': str(task['generation']), 'role': 'worker'}
+            result = self.transport.accept_report(native_event_id, meta['royalty_id'],
+                                                   meta['emissary_binding'], {task['owner']: member})
+            envelope = result['envelope']
+            report = envelope['report']
+            from .conversation import effective_config, lint_text
+            lint_text(report['summary'], effective_config(self.records, task['repository']), 'reports')
+            kind = 'completed' if report['status'] == 'complete' else report['status']
+            return self.records._record_event(envelope['report_id'], task_id, task['generation'],
+                                              task['owner'], kind, report)
 
     def inbox(self, *, actor='queen', limit=100):
         # Presentation is not processing. Reopening shows the same pending batch.
@@ -142,9 +170,11 @@ class Royalty:
                     continue
             active.append(operation)
         states = {o['state'] for o in active}
-        confirmed = {o['operation_id'] for o in operations if o['state'] == 'confirmed'}
+        confirmed = {(o['operation_id'], o['request'].get('decision_id'), o['request'].get('decision_revision'))
+                     for o in operations if o['state'] == 'confirmed' and o['kind'] == 'send_message'}
         undelivered = [d for d in decisions if d['state'] == 'answered' and
-                       identity('answer-operation', d['decision_id'] + ':' + str(d['revision'])) not in confirmed]
+                       (answer_operation_id(d['decision_id'], d['revision']), d['decision_id'],
+                        d['revision']) not in confirmed]
         complete = False
         if any(d['state'] == 'pending' for d in decisions):
             next_action, owner = 'owner_decision', 'queen'
@@ -192,6 +222,8 @@ class Royalty:
 
     def _prepare_dispatch(self, task_id, *, new_session=False, backlog_snapshot=None, idle_source=None):
         task = self.records.get_task(task_id)
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         meta = task['metadata']
         binding = meta['binding']
         from .preferences import admission_check
@@ -249,7 +281,7 @@ class Royalty:
                            'owner_message': decision['owner_message'],
                            'answered_by': decision['answered_by']}, sort_keys=True)
         operation = prepare_message(task['task_id'], binding, text,
-                                    operation_id=identity('answer-operation', key),
+                                    operation_id=answer_operation_id(decision_id, decision['revision']),
                                     message_id=identity('answer-message', key))
         operation['request'].update(generation=task['generation'], decision_id=decision_id,
                                     decision_revision=decision['revision'])
@@ -274,6 +306,8 @@ class Royalty:
                                                operation['kind'], operation['request'], current_head=current_head)
 
     def deliver(self, operation_id, *, current_head=None, backlog_snapshot=None):
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         if self.transport is None:
             raise RecordError('a native transport is required')
         operation = self.records.get_operation(operation_id)
@@ -308,6 +342,8 @@ class Royalty:
         The caller supplies actual repository readback and review evidence; this
         function does not invent a review or treat a worker's claim as proof.
         """
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self.records)
         _revision(source_revision)
         _revision(observed_revision)
         task = self.records.get_task(task_id)

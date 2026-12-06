@@ -207,7 +207,7 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in range(9):
+                if version not in range(12):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
@@ -444,7 +444,36 @@ class RoyaltyRecords:
                              operation['created_at'],operation['created_at'],operation['updated_at']))
                 from .delivery import install_tables
                 install_tables(self._connection, version)
-                self._connection.execute("PRAGMA user_version = 8")
+                if version >= 9 and not self._connection.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='t3_stages'"
+                ).fetchone():
+                    raise RecordError('royalty database is missing T3 stage history')
+                stage_schema = """CREATE TABLE IF NOT EXISTS t3_stages (
+                    environment TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL, thread TEXT NOT NULL,
+                    project TEXT NOT NULL, number INTEGER NOT NULL, stage TEXT NOT NULL,
+                    admitted TEXT NOT NULL, returned TEXT, receipt TEXT, PRIMARY KEY(environment,run),
+                    FOREIGN KEY(project,number) REFERENCES delivery_lanes(project,number)
+                )"""
+                self._connection.execute(stage_schema)
+                if 'receipt' not in {row['name'] for row in self._connection.execute(
+                        'PRAGMA table_info(t3_stages)')}:
+                    if version >= 10:
+                        raise RecordError('royalty database is missing stage return evidence')
+                    self._connection.execute('ALTER TABLE t3_stages ADD COLUMN receipt TEXT')
+                    # Earlier versions retained the event and identity but no result or wake.
+                    self._connection.execute("""
+                        UPDATE t3_stages SET receipt=json_object('event', returned, 'number', number,
+                            'assignment', json_object('task', task, 'run', run, 'thread', thread, 'stage', stage))
+                        WHERE returned IS NOT NULL
+                    """)
+                if version in (9, 10):
+                    # The same settled writer task can repair a finding in a fresh run.
+                    self._connection.execute('ALTER TABLE t3_stages RENAME TO previous_t3_stages')
+                    self._connection.execute(stage_schema)
+                    self._connection.execute('INSERT INTO t3_stages SELECT environment,task,run,thread,project,'
+                                             'number,stage,admitted,returned,receipt FROM previous_t3_stages')
+                    self._connection.execute('DROP TABLE previous_t3_stages')
+                self._connection.execute("PRAGMA user_version = 11")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()
@@ -709,28 +738,33 @@ class RoyaltyRecords:
             return self.get_task(task_id)
 
     def record_event(self, event_id, task_id, generation, actor, kind, payload):
+        with self._transaction():
+            return self._record_event(event_id, task_id, generation, actor, kind, payload)
+
+    def _record_event(self, event_id, task_id, generation, actor, kind, payload):
+        if not self._connection.in_transaction:
+            raise RecordError("event receipt requires a record transaction")
         for name, value in (("event_id", event_id), ("task_id", task_id), ("actor", actor), ("kind", kind)):
             _identifier(value, name)
         _generation(generation)
         encoded = _payload(payload)
-        with self._transaction():
-            existing = self._connection.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
-            if existing:
-                expected = (task_id, generation, actor, kind, encoded)
-                actual = tuple(existing[key] for key in ("task_id", "generation", "actor", "kind", "payload"))
-                if actual != expected:
-                    raise Conflict("event identity was reused with different content")
-                return self.get_event(event_id)
-            task = self.get_task(task_id)
-            if task["generation"] != generation:
-                raise StaleGeneration("event belongs to a stale task generation")
-            if task["owner"] != actor:
-                raise Conflict("event actor is not the assigned task owner")
-            self._connection.execute(
-                "INSERT INTO events (event_id, task_id, generation, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (event_id, task_id, generation, actor, kind, encoded, _now()),
-            )
+        existing = self._connection.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
+        if existing:
+            expected = (task_id, generation, actor, kind, encoded)
+            actual = tuple(existing[key] for key in ("task_id", "generation", "actor", "kind", "payload"))
+            if actual != expected:
+                raise Conflict("event identity was reused with different content")
             return self.get_event(event_id)
+        task = self.get_task(task_id)
+        if task["generation"] != generation:
+            raise StaleGeneration("event belongs to a stale task generation")
+        if task["owner"] != actor:
+            raise Conflict("event actor is not the assigned task owner")
+        self._connection.execute(
+            "INSERT INTO events (event_id, task_id, generation, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (event_id, task_id, generation, actor, kind, encoded, _now()),
+        )
+        return self.get_event(event_id)
 
     def get_event(self, event_id):
         return self._get("events", "event_id", _identifier(event_id, "event_id"))
@@ -917,6 +951,18 @@ class RoyaltyRecords:
             return decision
         if decision['state'] != 'pending':
             raise Conflict('decision is not pending')
+        if decision['payload'].get('kind') == 'delivery.human-merge' and answer.get('accept') is True:
+            from .issue_parent import selected
+            if selected(self):
+                from .t3_review import decision_digest
+                row = self._connection.execute(
+                    "SELECT data FROM delivery_lanes WHERE project=? AND json_extract(data,'$.decision_id')=?",
+                    (decision['payload']['project'], decision_id)).fetchone()
+                if not row:
+                    raise Conflict('recover the current reviewed candidate before approving')
+                lane = json.loads(row[0])
+                if decision['payload'].get('review_digest') != decision_digest(lane, lane['packet']):
+                    raise Conflict('owner approval requires the qualified review for this decision')
         self._connection.execute(
             "UPDATE decisions SET state='answered',answer=?,owner_message=?,answered_at=?,answered_by=? "
             'WHERE decision_id=? AND revision=?',
@@ -969,6 +1015,8 @@ class RoyaltyRecords:
             if (existing["task_id"], existing["kind"], existing["request"]) != (task_id, kind, encoded):
                 raise Conflict("operation identity was reused with different content")
             return self._decode(existing)
+        from .issue_parent import require_portable_transport
+        require_portable_transport(self)
         self.get_task(task_id)
         if decision_reference is not None:
             decision = self.get_decision(decision_reference[0])
@@ -1014,6 +1062,8 @@ class RoyaltyRecords:
                 if generation != self.get_task(operation["task_id"])["generation"]:
                     raise StaleGeneration("operation belongs to a stale assignment generation")
             if state == "in_flight":
+                from .issue_parent import require_portable_transport
+                require_portable_transport(self)
                 from .preferences import admission_check
                 admission_check(self, self.get_task(operation["task_id"]))
                 from .conversation import forward_admission_check

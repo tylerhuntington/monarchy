@@ -9,6 +9,7 @@ Start here to set up that conversation and understand what comes back to you.
 - [Set up the royalty](quickstart.md): set up the home and try one bounded task.
 - [Meet the royalty](how-it-works.md): your conversation with the Queen and the work behind it.
 - [Pass the crown](succession.md): transfer responsibility and recover after interruption.
+- [Use T3 issue parents](t3.md) for opt-in host-verified stage custody.
 - [Use Conductor](conductor.md): connect the workflow to visible agent sessions.
 - [Run the royalty](runtime.md): register assignments, handle reports, and deliver scoped answers.
 - [Choose a skill](skills.md): twelve core workflows and checked 00 agent packages.

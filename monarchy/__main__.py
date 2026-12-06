@@ -63,6 +63,7 @@ def parser():
     for action in ('founding', 'pin'):
         sub = actions.add_parser(action)
         sub.add_argument('--owner-repo', required=True); sub.add_argument('--owner-commit', required=True)
+        sub.add_argument('--runtime-profile', choices=('t3',), help='select on the installation pin')
         sub.add_argument('--owner-file', default='owner.json')
         sub.add_argument('--project-repo'); sub.add_argument('--project-commit')
         sub.add_argument('--project-file', default='.agents/monarchy.json')
@@ -125,7 +126,7 @@ def parser():
     delivery_actions.add_parser('state').add_argument('project')
     candidate = delivery_actions.add_parser('candidate')
     candidate.add_argument('project'); candidate.add_argument('number', type=int)
-    for name in ('refill', 'observe', 'capability', 'transfer'):
+    for name in ('refill', 'observe', 'capability', 'transfer', 'reserve', 'bind-parent', 'admit', 'return'):
         delivery_actions.add_parser(name).add_argument('file')
     backlog = commands.add_parser('backlog', help='select bounded work under an answered project grant')
     backlog_actions = backlog.add_subparsers(dest='backlog_action', required=True)
@@ -245,7 +246,7 @@ def main(argv=None):
                 view.pop('sources', None)
             if args.command == 'orders':
                 if view['held']: raise ConfigError('configuration drift holds standing orders')
-                output(render(args.role, view['config']))
+                output(render(args.role, view['config'], view.get('runtime_profile')))
             else:
                 if args.key:
                     args.key = canonical_key(args.key)
@@ -387,13 +388,13 @@ def main(argv=None):
                     result = {'recorded': True}
                 else:
                     owner, project = sources(args)
-                    if args.config_action == 'founding': result = {'decisions': prefs.founding(owner, project)}
+                    if args.config_action == 'founding': result = {'decisions': prefs.founding(owner, project, profile=args.runtime_profile)}
                     else:
                         root = Path(__file__).resolve().parents[1]
                         if _git(root, 'status', '--porcelain'):
                             raise ConfigError('commit toolkit changes before pinning its revision')
                         revision = _git(root, 'rev-parse', 'HEAD').decode().strip()
-                        result = prefs.pin(owner, project, owner_message=args.owner_message, monarchy_revision=revision)
+                        result = prefs.pin(owner, project, owner_message=args.owner_message, monarchy_revision=revision, profile=args.runtime_profile)
                         result = {'pin_id': result['pin_id'], 'project': result['project']}
             elif command == 'register':
                 data = Preferences(records).bind(document(args.file))
