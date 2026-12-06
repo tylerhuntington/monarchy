@@ -134,12 +134,13 @@ class PriorityTests(unittest.TestCase):
                ({'comments':[comment('cleanup and reconcile remain incomplete; then prove deployed acceptance')]},'finish-remaining'),
                ({'comments':[comment('picked up by lane-7',-3)]},'verify-close'),
                ({'timeline':reopen,'comments':[comment('regression in export')]},'finish-remaining'),
-               ({'comments':[comment('staging acceptance',-25)]+[comment(f'update {n}') for n in range(6)]},'deployed-acceptance')]
+               ({'comments':[comment('staging acceptance',-25)]+[comment(f'update {n}') for n in range(6)]},'verify-close')]
         for values,expected in cases:
             with self.subTest(values=values):
                 self.data([merged(500,**values)])
                 row=self.table()['issue:500']
-                self.assertEqual(row['work'],expected)
+                self.assertEqual(row['rule_work'],expected)
+                self.assertEqual(row['work'],'deployed-acceptance' if expected=='verify-close' else expected)
                 self.assertIn('check-verdict',row['flags'])
                 if expected=='deployed-acceptance':
                     self.assertEqual((row['pool'],row['parts']['F'],row['parts']['S']),('local',10,2))
@@ -529,3 +530,274 @@ class PriorityTests(unittest.TestCase):
         gate=resolve(project={'ranking.home':self.temp.name,'ranking.queue_hold.mode':'gate'})
         self.assertEqual(report(self.store,at=at(),config=gate)[0]['queue'],['pull-request:7'])
         self.assertEqual(self.rank()['mode'],'classify')
+
+    def test_revised_hold_examples_and_precedence(self):
+        cases=[
+            ('Activation requires a separate operator decision; this PR enables no flag.',{},'merge-gate'),
+            ('Do not mark ready.',{'comments':[comment('Owner approved this PR at head abc1234 (PR only, no apply).')]},'unclear'),
+            ('Release freeze: hold added until the hotfix ships.',{'endedFreezes':['release freeze']},'merge-gate'),
+            ('Release freeze: hold added until the hotfix ships.',{},'work-hold'),
+            ('Parked under D12 for later requalification.',{},'merge-gate'),
+            ('Parked while #901 stays first; resume after #901.',{},'named-blocker'),
+            ('Do not apply until operator approval; PR only.',{},'merge-gate'),
+            ('This draft is parked while #901 stays first; resume after #901.',{},'named-blocker'),
+            ('Do not merge until #902.',{},'merge-gate'),
+            ('Do not merge until #901.',{},'work-hold'),
+            ('Do not merge. Activation requires a separate operator decision.',{},'work-hold'),
+            ('Do not merge.',{'bodyConfirmedAt':at(),'comments':[comment('Owner approved this PR.',-10)]},'work-hold'),
+        ]
+        for body,extra,expected in cases:
+            with self.subTest(body=body,extra=extra):
+                self.data([pr(100,labels=['queue:hold'],body=body)|extra,pr(901),pr(902)|{'state':'MERGED'}])
+                result=self.rank()
+                self.assertEqual(result['holds']['pull-request:100'],expected)
+                row=next(r for r in result['rows'] if r['key']=='pull-request:100')
+                if expected=='named-blocker':
+                    self.assertIn('pull-request:901',row['blockers'])
+                if expected=='unclear':
+                    self.assertIn('check-hold',row['flags'])
+                self.assertEqual('pull-request:100' in result['queue'],expected=='merge-gate')
+        self.settings['queue_hold']={'retired_premerge_signoff':True}
+        self.store.save('ranking.json',self.settings)
+        self.data([pr(100,labels=['queue:hold'],body='Needs the owner sign-off gallery before merge.')])
+        self.assertIn('pre-merge sign-off retired; needs review and checks',self.table()['pull-request:100']['notes'])
+        self.reg['holds']={'100':{'kind':'operator','reason':'review scope'}}
+        self.store.save('team-registry.json',self.reg)
+        self.assertIn('governed-hold',self.table()['pull-request:100']['reasons'])
+
+    def test_revised_stage_one_and_history_rows(self):
+        reopened=[dict(event='ReopenedEvent',at=at(-1),actor='another-reviewer')]
+        cases=[
+            ('S9',merged(50,body='screenshots in bucket acme-uploads-prod',guestSafe=True),'verify-close'),
+            ('S10',merged(50,comments=[comment('still needs an accepted verification handoff on staging')]),'deployed-acceptance'),
+            ('S11',merged(50,comments=[comment('preserves retrieval without claiming conformance')]),'verify-close'),
+            ('S12',issue(50,comments=[comment('Code is complete. PR #600 merged at noon.')],
+                merges=[dict(number=600,title='Unrelated wording',revision=MERGE,at=at(-10),onDefault=True)]),'verify-close'),
+            ('S13',issue(50,merges=[dict(number=600,title='test: record reproduction evidence (#50)',revision=MERGE,
+                  at=at(-10),onDefault=True)],comments=[comment('PR #600 merged.')]),'build'),
+            ('S14',merged(50,timeline=reopened,comments=[comment('Reopened: no record shows the fix verified on staging.')]),'deployed-acceptance'),
+        ]
+        for case,item,expected in cases:
+            with self.subTest(case=case):
+                self.data([item])
+                row=self.table()['issue:50']
+                self.assertEqual(row['stage1'],case!='S13')
+                self.assertEqual(row['rule_work'],expected)
+                self.assertNotIn('check-owner',row['flags'])
+                if expected=='verify-close':
+                    self.assertEqual((row['work'],row['parts']['F'],row['parts']['S'],row['pool']),
+                                     ('deployed-acceptance',10,2,'local'))
+                    self.assertFalse(self.rank()['sweeps'])
+                    self.assertIn('check-verdict',row['flags'])
+                    proof={row['digest']:dict(confirmed_type='verify-close',at=at(),evidence='readback')}
+                    self.store.save('verdicts.json',proof)
+                    confirmed=self.table()['issue:50']
+                    self.assertEqual((confirmed['parts']['F'],confirmed['parts']['S']),(16,4))
+                    self.assertIn('issue:50',self.rank()['sweeps'][confirmed['pool']]['members'])
+                    if case=='S9':
+                        self.assertEqual(confirmed['pool'],'guest')
+                    self.store.save('verdicts.json',{})
+        self.data([issue(50,comments=[comment('PR #600 merged.')])])
+        row=self.table()['issue:50']
+        self.assertTrue(row['stage1'])
+        self.assertIn('acceptance-history-incomplete',row['flags'])
+
+    def test_scoped_acceptance_negatives_and_chronology(self):
+        cases=[
+            ('## Context\nVerify on production.\n## Acceptance criteria\nPass unit tests.',[],'verify-close'),
+            ('## Acceptance criteria\nVerify on staging.\n## Notes\nproduction',[],'deployed-acceptance'),
+            ('## Acceptance criteria\nStaging. Verify locally.',[],'verify-close'),
+            ('## Acceptance criteria\nSee `verify on staging` and https://example.invalid/prove-on-staging',[],'verify-close'),
+            ('Accept on staging',[comment('staging revision abc1234 passed but gaps remain')],'deployed-acceptance'),
+            ('Accept on staging',[comment('production revision abc1234 passed')],'deployed-acceptance'),
+            ('', [comment('still needs acceptance. unrelated code note.')],'deployed-acceptance'),
+            ('', [comment('still needs a source change on staging.')],'finish-remaining'),
+        ]
+        for body,comments,expected in cases:
+            with self.subTest(body=body,comments=comments):
+                self.data([merged(10,body=body,comments=comments)])
+                self.assertEqual(self.table()['issue:10']['rule_work'],expected)
+        item=merged(10,timeline=[dict(event='ReopenedEvent',at=at(-15),actor='qa')],
+                    comments=[comment('regression in export',-15)])
+        self.data([item])
+        self.assertEqual(self.table()['issue:10']['rule_work'],'finish-remaining')
+        item['comments'].append(comment('Staging revision abc1234 passed.',-2))
+        self.data([item])
+        self.assertEqual(self.table()['issue:10']['rule_work'],'verify-close')
+        item['timeline'].append(dict(event='ReopenedEvent',at=at(-1),actor='qa'))
+        item['comments'].append(comment('regression persists',-1))
+        self.data([item])
+        self.assertEqual(self.table()['issue:10']['rule_work'],'finish-remaining')
+
+    def test_pr_only_systemic_step_one_owned_line_and_removal(self):
+        step='check-x-admission'
+        gate={'step':step,'revision':'a'*40,'prOnly':True,'message':'rerun after sign-off','evidence':'synthetic-gate-summary'}
+        items=[pr(n,failedChecks=['gates'],redGateDigests=[dict(gate,check='gates')]*2)|{'checks':'failure'}
+               for n in range(1,6)]
+        self.settings['retired_rules']=['pre-merge sign-off']
+        self.store.save('ranking.json',self.settings)
+        self.data(items)
+        ranked=self.rank()
+        self.assertEqual(len(ranked['systemic_steps'][step]['prs']),5)
+        self.assertTrue(all(r['parts']['V']==6 for r in ranked['rows']))
+        raw=b'<!-- ranker:begin v1 -->\r\n<!-- ranker:end -->\r\n## Waiting on operator\r\n- Manual\r\n'
+        self.store.write('PRIORITIES.md',raw)
+        preview=board(self.store,ranked)
+        written=board(self.store,ranked,preview['revision'],True)
+        self.assertEqual(written['markdown'].count('(auto, systemic)'),1)
+        self.assertIn(step+' failed on 5 open PRs',written['markdown'])
+        self.assertEqual(board(self.store,ranked)['result_revision'],written['result_revision'])
+        self.settings['retired_rules']=[]
+        self.store.save('ranking.json',self.settings)
+        self.assertNotIn('(auto, systemic)',board(self.store,self.rank())['markdown'])
+        items[2]['state']='CLOSED'
+        items[3]['checks']='success'
+        items[4]['redGateDigests'][0]['revision']='c'*40
+        self.data(items)
+        self.assertFalse(self.rank()['systemic_steps'])
+        updated=board(self.store,self.rank(),written['result_revision'],True)
+        self.assertNotIn('(auto, systemic)',updated['markdown'])
+        self.assertIn('- Manual\r\n',updated['markdown'])
+
+    def test_provisional_verify_and_new_acceptance_at_journal_admission(self):
+        import runpy
+        from monarchy.backlog import Backlog
+        from monarchy.conversation import effective_config
+        from monarchy.records import RoyaltyRecords
+        example=runpy.run_path(str(Path(__file__).resolve().parents[1]/'examples/ranker-preview.py'))
+        with tempfile.TemporaryDirectory() as home:
+            stamp=example['create'](home)
+            st=Store(home)
+            src=st.read('snapshot.json')
+            item=src['items'][0]
+            item.update(merges=[dict(number=600,title='Palette (#1)',at=item['createdAt'],revision=MERGE,onDefault=True)],
+                        comments=[dict(actor='qa',at=stamp,body='Screenshots in acme-uploads-prod.')])
+            st.save('snapshot.json',src)
+            snap=st.read('backlog.json')
+            facts=st.read('classifications.json')
+            facts[1]['wanted']=False
+            with RoyaltyRecords(Path(home)/'royalty.db') as records:
+                repo=example['REPO']
+                cfg=effective_config(records,repo)
+                self.assertIsNone(select(snap,cfg,facts)['candidate'])
+                def confirm(work):
+                    st.save('verdicts.json',{digest(normalize(src)['issue:1']):dict(
+                        confirmed_type=work,at=stamp,evidence='synthetic-verifier')})
+                confirm('verify-close')
+                chosen=select(snap,cfg,facts)['candidate']
+                receipt=chosen['selection']['ranking']['issue:1']
+                self.assertEqual((receipt['bucket'],receipt['work'],receipt['pool']),('close-out','sweep','guest'))
+                backlog=Backlog(records)
+                proposal=backlog.propose(repo,snap['references'],owner_message='synthetic-scope',builder_cap=2)
+                records.answer_decision(proposal['decision_id'],{'accept':True},expected_revision=1,owner_message='synthetic-grant')
+                grant=backlog.apply(proposal['decision_id'])
+                owner=example['SESSION']
+                task=backlog.bind(dict(task_id='verify-palette',repository=repo,owner=owner,
+                    metadata=dict(brief='Verify synthetic palette.',binding=dict(session_id=owner,repo=repo,
+                    workspace_id='11111111-1111-4111-8111-111111111111'))),chosen,grant['grant_id'])
+                records.create_task(task['task_id'],repo,owner,metadata=task['metadata'])
+                settings=st.read('ranking.json')
+                settings['sessions'][owner]='guest'
+                st.save('ranking.json',settings)
+                op=backlog.prepare(task['task_id'],chosen,snap)
+                item['comments'].append(dict(at=stamp,actor='qa',body='Still needs accepted verification on staging.'))
+                st.save('snapshot.json',src)
+                confirm('deployed-acceptance')
+                with self.assertRaisesRegex(Conflict,'waits on deploy of #600'):
+                    records.set_operation_state(op['operation_id'],'in_flight',expected_state='prepared',backlog_snapshot=snap)
+                self.assertEqual(records.get_operation(op['operation_id'])['state'],'prepared')
+                self.assertFalse(st.lanes()['attempts'])
+
+    def test_reader_resolves_only_plain_same_repository_merge_claims(self):
+        from monarchy.ranker_github import GitHubRanking
+        lookups=[]
+        def conn(nodes):
+            return dict(nodes=nodes,pageInfo=dict(hasNextPage=False,endCursor=None))
+        def runner(args,**kwargs):
+            if '--method' in args:
+                self.assertIn('GET',args)
+                payload={'status':'ahead'}
+            else:
+                req=json.loads(kwargs['input'])
+                q=req['query']
+                if 'object(expression:' in q:
+                    repo=dict(nameWithOwner=PROJECT,defaultBranchRef={'name':'main','target':{'oid':'c'*40}},
+                              object={'isTruncated':False,'text':json.dumps(self.reg)})
+                elif 'pullRequest(number:' in q:
+                    n=req['variables']['n']
+                    lookups.append(n)
+                    repo={'pullRequest':dict(number=n,state='MERGED',title='Independent title',mergedAt=at(-4),
+                                             mergeCommit={'oid':MERGE},repository={'nameWithOwner':PROJECT})}
+                elif 'timelineItems' in q:
+                    repo={'issue':{'page':conn([])}}
+                elif 'page:comments' in q:
+                    repo={'issue':{'page':conn([dict(body='PR #600 merged. `PR #700 merged`. [PR #800 merged](https://example.invalid)',
+                        createdAt=at(-1),author=dict(login='qa',__typename='User'))])}}
+                else:
+                    repo={'issue':dict(number=12,title='Track export',body='',createdAt=at(-10),updatedAt=at(-1),
+                        state='OPEN',stateReason=None,subIssuesSummary={'completed':0,'total':0},parent=None,
+                        labels=conn([]),assignees=conn([]),blockedBy=conn([]),closedByPullRequestsReferences=conn([]))}
+                payload={'data':{'repository':repo}}
+            return subprocess.CompletedProcess(args,0,json.dumps(payload),'')
+        cfg=self.settings | dict(team_registry={'ref':'refs/heads/main','file':'register.json'},
+                                 references=[dict(kind='issue',number=12)])
+        src,_=GitHubRanking(runner).read(PROJECT,cfg)
+        self.assertEqual(lookups,[600])
+        self.data(src['items'])
+        r=self.table()['issue:12']
+        self.assertEqual((r['stage1'],r['merge_number'],r['rule_work'],r['work']),
+                         (True,600,'verify-close','deployed-acceptance'))
+
+    def test_evidence_only_later_merge_never_resets_remaining_work(self):
+        i=merged(501,comments=[comment('Migration still needs a source change.',-5)])
+        i['merges'].append(dict(at=at(-1),title='chore(export): log evidence (#501)',revision='c'*40,
+                                onDefault=True,number=900))
+        self.data([i])
+        row=self.table()['issue:501']
+        self.assertEqual((row['rule_work'],row['merge_number']),('finish-remaining',601))
+        self.data([issue(501,merges=[i['merges'][-1]],state='CLOSED',stateReason='COMPLETED',requiredCriteria=['unit'])])
+        self.store.save('verdicts.json',{digest(normalize(self.source)['issue:501']):dict(result='verified-done',
+            revision='c'*40,evidence='synthetic-read',at=at(),checksPassed=True,passed=['unit'])})
+        self.assertFalse(self.rank()['dispositions']['issue:501']['confirmed'])
+
+    def test_native_reader_ingests_scoped_red_gate_and_ended_freeze(self):
+        from monarchy.ranker_github import GitHubRanking
+        def conn(nodes):
+            return dict(nodes=nodes,pageInfo=dict(hasNextPage=False,endCursor=None))
+        fields=dict(revision=MERGE,prOnly=True,step='check-x-admission',evidence='gate-read',rule='retired-rule')
+        reg=dict(self.reg,facts={f'pull-request:{n}':dict(redGateDigests=[fields],endedFreezes=['release freeze'])
+                                 for n in (1,2,3)})
+        def runner(args,**kwargs):
+            self.assertEqual(args,['gh','api','graphql','--input','-'])
+            req=json.loads(kwargs['input'])
+            q=req['query']
+            if 'object(expression:' in q:
+                repo=dict(nameWithOwner=PROJECT,defaultBranchRef={'name':'main','target':{'oid':'d'*40}},
+                          object={'isTruncated':False,'text':json.dumps(reg)})
+            elif 'page:' in q:
+                repo={'pullRequest':{'page':conn([])}}
+            else:
+                n=req['variables']['n']
+                checks={'state':'FAILURE','contexts':conn([dict(name='check-x-admission',conclusion='FAILURE')])}
+                repo={'pullRequest':dict(number=n,title=f'Fix palette {n}',body='Release freeze: hold added until the hotfix ships.',
+                    createdAt=at(-8),updatedAt=at(),state='OPEN',labels=conn([{'name':'queue:hold'}]),assignees=conn([]),
+                    commits={'nodes':[{'commit':{'committedDate':at(-1),'statusCheckRollup':checks}}]},
+                    headRefName=f'palette-{n}',headRepository={'nameWithOwner':PROJECT},headRefOid=MERGE,baseRefName='main',
+                    baseRef={'name':'main'},isDraft=False,reviewDecision=None,mergeable='MERGEABLE',additions=4,deletions=2,
+                    closingIssuesReferences=conn([]))}
+            return subprocess.CompletedProcess(args,0,json.dumps({'data':{'repository':repo}}),'')
+        self.settings['retired_rules']=['retired-rule']
+        self.store.save('ranking.json',self.settings)
+        cfg=self.settings | dict(team_registry={'ref':'refs/heads/main','file':'register.json'},
+                                 references=[dict(kind='pull-request',number=n) for n in (1,2,3)])
+        source,_=GitHubRanking(runner).read(PROJECT,cfg)
+        self.data(source['items'])
+        report=self.rank()
+        self.assertEqual(report['systemic_steps']['check-x-admission']['retired_rules'],['retired-rule'])
+        self.assertEqual(set(report['holds'].values()),{'merge-gate'})
+        raw=b'Manual\n<!-- ranker:begin v1 -->\n<!-- ranker:end -->\n'
+        self.store.write('PRIORITIES.md',raw)
+        preview=board(self.store,report)
+        written=board(self.store,report,preview['revision'],True)
+        self.assertIn('## Waiting on operator\n- (auto, systemic) check-x-admission failed on 3 open PRs',written['markdown'])
+        self.assertEqual(written['result_revision'],board(self.store,report)['result_revision'])

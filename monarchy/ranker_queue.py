@@ -226,6 +226,16 @@ def board(store,report,expected=None,write=False):
                  if set(r['reasons']) & {'work-hold','governed-hold','operator-directive','hold-label'}
                  and (r['path'] or any(k in {a['kind']+':'+str(a['number']) for a in report['active']}
                                       for k in r['dependents']) or len(r['dependents'])>=2)]
+    for step,incident in report['systemic_steps'].items():
+        if incident['retired_rules']:
+            safe=re.sub(r'[^A-Za-z0-9._ /-]',' ',step)
+            waiting_new.append(f"- (auto, systemic) {safe} failed on {len(incident['prs'])} open PRs".encode()+nl)
+    heading=b'## waiting on operator'
+    sections=sum(line.rstrip(b'\r\n').lower()==heading for n,line in enumerate(lines) if n<start or n>end)
+    if sections>1:
+        raise Conflict('ambiguous waiting section')
+    if not sections and waiting_new:
+        block+=b'## Waiting on operator'+nl+b''.join(waiting_new)
     for idx,line in enumerate(lines):
         if start<idx<end:
             continue
@@ -237,7 +247,7 @@ def board(store,report,expected=None,write=False):
             if waiting:
                 manual.extend(waiting_new)
             continue
-        if waiting and line.startswith(b'- (auto) '):
+        if waiting and line.startswith((b'- (auto) ',b'- (auto, systemic) ')):
             waiting_old.append(line)
         else:
             manual.append(line)
@@ -252,8 +262,7 @@ def board(store,report,expected=None,write=False):
     if write:
         if expected!=sha(raw) or store.bytes('PRIORITIES.md')!=raw:
             raise Conflict('board revision changed')
-        has_waiting=any(l.rstrip(b'\r\n').lower()==b'## waiting on operator' for l in lines)
-        target=sha(block+(b''.join(waiting_new) if has_waiting else b''))
+        target=sha(block+(b''.join(waiting_new) if sections else b''))
         store.save(receipt,{'allowed':[old,target]})
         if store.bytes('PRIORITIES.md')!=raw:
             raise Conflict('board changed during render')

@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from .backlog_selection import _repo, _references, _sha, _unique, _nonfinite
+from .ranker_history import claims
 from .records import RecordError
 
 PAGE = 'pageInfo{hasNextPage endCursor}'
@@ -25,7 +26,7 @@ CHECKS = '''state contexts(first:100){nodes{__typename ... on CheckRun{name conc
 PR = '''baseRef{name} headRefName headRefOid baseRefName headRepository{nameWithOwner} isDraft additions deletions mergeable reviewDecision
 commits(last:1){nodes{commit{committedDate statusCheckRollup{CHECKS}}}}
 closingIssuesReferences(first:100){nodes{number repository{nameWithOwner}} PAGE}'''
-COMMON = '''number title body createdAt updatedAt state labels(first:100){nodes{name} PAGE}
+COMMON = '''number title body createdAt updatedAt lastEditedAt state labels(first:100){nodes{name} PAGE}
 assignees(first:100){nodes{login} PAGE}'''
 
 
@@ -145,7 +146,8 @@ class GitHubRanking:
             i={k:data[k] for k in ('number','title','body','createdAt','updatedAt','state')}
             if i['number']!=ref['number']:
                 raise RecordError('foreign ranking item')
-            i.update(kind=ref['kind'],repository=repo,historyComplete=True,merges=[])
+            i.update(kind=ref['kind'],repository=repo,historyComplete=True,merges=[],
+                     bodyConfirmedAt=data.get('lastEditedAt') or data['createdAt'])
             def nodes(key):
                 if data[key]['pageInfo']['hasNextPage'] is not False:
                     i['historyComplete']=False
@@ -205,6 +207,14 @@ class GitHubRanking:
                     seen.add(cursor)
                 else:
                     i['historyComplete']=False
+            if not is_pr:
+                for number in sorted(claims(i['comments'],settings.get('acceptance_history',{}))-merged.keys()):
+                    candidate=self.query('''query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){
+                        pullRequest(number:$n){number title state mergedAt mergeCommit{oid} repository{nameWithOwner}}}}''',
+                        dict(vars,n=number))['pullRequest']
+                    if candidate and candidate['number']==number and candidate['state']=='MERGED' and _repo(
+                            candidate['repository']['nameWithOwner'])==repo:
+                        merged[number]=candidate
             for p in merged.values():
                 revision=_sha(p['mergeCommit']['oid'])
                 default=_sha(result['defaultBranchRef']['target']['oid'])
@@ -214,7 +224,7 @@ class GitHubRanking:
             # Only these governed project facts may supplement native source data.
             facts=registry.get('facts',{}).get(ref['kind']+':'+str(ref['number']),{})
             for key in ('serving','environment','operatorAcceptance','requiredCriteria','guestSafe','owner',
-                        'p0','reports','acceptanceComplete','landedStack','paths','alert','plan','siblingOrder'):
+                        'p0','reports','acceptanceComplete','landedStack','paths','alert','plan','siblingOrder','endedFreezes','redGateDigests'):
                 if key in facts:
                     i[key]=facts[key]
             i['lastActivityAt']=max([i['createdAt'],i.get('lastCommitAt',i['createdAt'])]+[

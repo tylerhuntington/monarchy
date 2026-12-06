@@ -169,6 +169,13 @@ receives a retired note only with explicit `retired_premerge_signoff: true`.
 `hold_labels` accepts glob patterns and `ignore_labels_for_holds` defaults to
 hold-prod, park and parked. A release hold remains a release constraint.
 
+A later-operation decision can leave implementation eligible. A later owner
+approval after an explicit PR stop changes its classification to unclear and
+requires fresh confirmation. A completed named dependency or a governed
+`endedFreezes` entry for that PR can retire the corresponding hold. Supply
+literal freeze names through the scoped register. An unresolved blocker stays
+visible, including work parked while another numbered item goes first.
+
 The ranker computes best confidence-weighted paths up to depth six, collapsing
 hard cycles and retaining graph evidence. Reports expose score parts, group
 anchor and vehicle, digest-bound decisions, explanations, placement, held and
@@ -179,9 +186,38 @@ the digest of the sorted pair of current item digests, with `same_intent`,
 produces a proposal. Refills retain the private content-addressed run, current
 hold classifications and queue stabilization memory.
 
+PR-only failures use head-bound `redGateDigests` in each PR's governed facts
+or equivalent snapshot. Each entry names the failed `step`, its enclosing
+`check` if different, the full `revision`, `prOnly: true`, and an `evidence`
+reference. An optional `rule` identifies what the step enforces. Three distinct
+open red PRs with the same step qualify as systemic. When the project's
+`retired_rules` lists the rule, the waiting section shows one
+`(auto, systemic)` line for the step with its affected PR count. Refill
+recomputes it against current heads. The line proposes operator attention.
+
 ## Acceptance and operator actions
 
-A merged reference nominates an investigation. The classifier checks the whole
+A merged title reference, title overlap, or a claim such as “PR #600 merged”
+in the issue's own comments can nominate an investigation. The reader resolves
+a claimed PR in the same repository and checks its merge revision. Evidence
+log PRs with test, docs or chore titles beginning with record, log or note
+are excluded from delivery anchors. Links and code spans are stripped before
+matching. The original history remains part of the verifier digest.
+
+Deployment requirements use the body's acceptance section and comments after
+the latest delivery merge. Environment and acceptance language must occur in
+one sentence. A passing record must identify an environment and revision,
+include a positive result, and survive negation checks. A reopen remains
+unresolved until a later qualifying deployed record. Its nearest comment
+supplies the reason. A remaining implementation sentence yields finish
+remaining. An acceptance-only remaining sentence yields deployed acceptance.
+
+The report's `rule_work` records the classifier's result. Until a current
+verifier confirms a verify-close result, effective `work` is deployed acceptance
+with F10, S+2 and local placement. A confirmed investigation receives F16 and
+S+4 and can enter a close-out sweep. Each swept issue requires a verified-done
+receipt or reclassification before it can leave as completed work.
+The classifier checks the whole
 history for outstanding prerequisites, remaining scope, deployed requirements
 and reopen reasons, in that order. A recent pickup outside the lane registry or
 a pending direction decision holds admission. A current verifier entry contains

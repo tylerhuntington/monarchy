@@ -29,6 +29,15 @@ def check_settings(settings):
     if settings.get('likely_done',{}).get('sweep_types',['verify_close'])!=['verify_close']:
         raise RecordError('only verification tasks can enter a sweep')
     history=settings.get('acceptance_history',{})
+    if history.get('deployed_scope',['body_acceptance_section','comments_after_latest_merge'])!=[
+            'body_acceptance_section','comments_after_latest_merge']:
+        raise RecordError('unsupported deployment evidence scope')
+    fail_closed={'unverified_verify_close_scored_as':'deployed_acceptance','sweep_is_verification':True}
+    if history.get('fail_closed',fail_closed)!=fail_closed:
+        raise RecordError('verification requires fail-closed scoring and placement')
+    if type(settings.get('retired_rules',[])) is not list or not all(
+            isinstance(rule,str) and rule.strip() for rule in settings.get('retired_rules',[])):
+        raise RecordError('retired rules must be explicit rule names')
     if history.get('read',{'comments':'all','timeline':['ReopenedEvent','ClosedEvent']})!={
             'comments':'all','timeline':['ReopenedEvent','ClosedEvent']}:
         raise RecordError('full acceptance history is required')

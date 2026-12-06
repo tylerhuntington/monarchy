@@ -7,6 +7,7 @@ import re
 
 from .backlog_selection import _repo, _number, _sha
 from .preferences import digest
+from .ranker_history import acceptance, clean, deliveries, endpoint, EVIDENCE_ONLY, PICKUP, TRIAGE
 from .ranker_store import instant
 from .records import RecordError
 
@@ -15,10 +16,6 @@ TYPES = ('finish-pr','consolidate','verify-close','deployed-acceptance','finish-
 POOLS = ('local','guest')
 STOP = r'do not (?:merge|land|mark ready)\b(?! without)|until a separate (?:owner|operator) decision|remains held/inactive|operator holds? remain|do not (?:apply|activate) until|this draft is parked'
 UNCLEAR = r'separate (?:owner|operator) decision|decision (?:is |remains )?(?:pending|outstanding|unresolved)|awaiting (?:the )?(?:owner|operator) decision'
-DEPLOY = r'\b(staging|production|prod|deployed|serving revision|rollout|browser acceptance)\b'
-REMAIN = r'remains? incomplete|still (needs|requires|missing)|cleanup|reconcile|not yet|follow-?up (is )?required|unresolved AC'
-PICKUP = r'picked up|pickup|claiming|taking this|agent-working:'
-TRIAGE = r'retain needs-triage until|pending (the )?(owner|operator) decision'
 REF = r'(?<![\w/#])#(\d+)\b'
 
 
@@ -75,17 +72,19 @@ def graph(items, now, settings):
                 if (p['state']=='OPEN' and p.get('head') and p['head']==i.get('base')
                         and p.get('headRepository',p['repository'])==i.get('baseRepository',i['repository'])):
                     add(k, other, 1, True)
-            for n in i.get('closes', []):
+            evidence_only=i['state']=='MERGED' and match(settings.get('acceptance_history',{}).get(
+                'evidence_only_pr_title',EVIDENCE_ONLY),clean(i['title'],settings.get('acceptance_history',{})).strip())
+            for n in ([] if evidence_only else i.get('closes', [])):
                 vehicles[f'issue:{_number(n)}'].append(k)
         dated = [(i['body'], i.get('bodyConfirmedAt',i['createdAt']))]
         recent = i['comments'][-4:]
         dated += [(c['body'],c['at']) for c in recent]
         # Acceptance and cleanup prerequisites can be buried in early history.
         for c in i['comments'][:-4]:
-            dated.extend((sentence,c['at']) for sentence in re.split(r'[.\n;!?]',c['body'])
+            dated.extend((sentence,c['at']) for sentence in re.split(r'[.\n;!?]',clean(c['body'],settings.get('acceptance_history',{})))
                          if match(r'acceptance|cleanup|pending #|until #',sentence))
         for text,at in dated:
-            for sentence in re.split(r'[.\n;!?]', local_text(text,i['repository'])):
+            for sentence in re.split(r'[.\n;!?]', local_text(clean(text,settings.get('acceptance_history',{})),i['repository'])):
                 for n in local_refs(sentence):
                     refs = numbers[n]
                     source = refs[0] if len(refs)==1 else f'unresolved:{n}'
@@ -95,7 +94,7 @@ def graph(items, now, settings):
                     custom = settings.get('acceptance_history',{}).get('depends_on')
                     governed = custom and any(str(n) in m.groups() for m in re.finditer(custom,sentence,re.I))
                     if (match(cue,sentence) or governed or match(rf'#{n}\b\s+(?:blocks|is required by)\s+(?:this|us)',sentence)
-                            or match(rf'(?:blocked by|requires)\s+#{n}\b',sentence)):
+                            or match(rf'(?:blocked by|requires)\s+#{n}\b|parked while #{n}\b.*stays first',sentence)):
                         fresh = days(now,at) <= 60
                         add(k,source,.7 if fresh else .5,True)
                     elif match(rf'\b(?:blocks|prerequisite for)\s+#{n}\b|#{n}\b\s+depends on this',sentence):
@@ -124,11 +123,11 @@ def complete(item):
 def ownership_signals(item,now,active_threads,settings):
     policy=settings.get('acceptance_history',{})
     history=[{'body':item['body'],'at':item['createdAt']},*item['comments']]
-    body='\n'.join(c['body'] for c in history)
+    body='\n'.join(clean(c['body'],policy) for c in history)
     notes,flags=[],[]
     for c in history:
         pickup = policy.get('pickup',{})
-        if match(pickup.get('pattern',PICKUP),c['body']):
+        if match(pickup.get('pattern',PICKUP),clean(c['body'],policy)):
             if days(now,c['at']) >= pickup.get('fresh_days',14):
                 notes.append('stale pickup '+c['at'][:10])
             elif not any(re.search(r'(?<![\w-])'+re.escape(t)+r'(?![\w-])',c['body']) for t in active_threads):
@@ -136,47 +135,6 @@ def ownership_signals(item,now,active_threads,settings):
     if match(policy.get('triage_gate',TRIAGE),body):
         flags.append('triage-gate')
     return flags,notes
-
-
-def acceptance(item,verdict,settings):
-    history = item['comments']
-    policy = settings.get('acceptance_history',{})
-    merges = sorted(item.get('merges',[]), key=lambda m:instant(m['at']))
-    nomination = item.get('acceptanceComplete') or item.get('landedStack')
-    title = words(item['title'])
-    for merge in merges:
-        nomination = nomination or item['number'] in local_refs(merge['title']) or (
-            bool(title) and len(title & words(merge['title'])) >= len(title)/4)
-    if not nomination:
-        return 'build', [], [], None
-    flags,notes = [],[]
-    if not item['historyComplete'] or not merges:
-        return 'build',['acceptance-history-incomplete'],notes,None
-    merge = merges[-1]
-    _sha(merge['revision'])
-    at = instant(merge['at'])
-    later = [c for c in history if instant(c['at']) > at]
-    body = '\n'.join([item['body'], *(c['body'] for c in history)])
-    required = match(policy.get('deployed_required',DEPLOY),body)
-    env_pattern = r'\b(prod|production)\b' if endpoint(item)=='production' else r'\bstaging\b'
-    recorded = any(match(env_pattern,c['body'])
-                   and match(r'\b(revision|commit)\s+[\w.-]+',c['body'])
-                   and match(r'\b(verified|accepted|passed)\b',c['body']) for c in later)
-    reopened = [t for t in item['timeline'] if t['event']=='ReopenedEvent' and instant(t['at'])>at]
-    missing = False
-    if reopened:
-        event = max(reopened,key=lambda t:instant(t['at']))
-        comments = [c for c in history if c['actor']==event['actor']
-                    and abs((instant(c['at'])-instant(event['at'])).total_seconds())<=86400]
-        if comments:
-            nearest = min(comments,key=lambda c:abs((instant(c['at'])-instant(event['at'])).total_seconds()))
-            missing = match(DEPLOY,nearest['body']) and match(r'no record|missing|not (yet |verified)|no .*check',nearest['body'])
-    remaining = [c['body'] for c in later if match(policy.get('remaining_scope',REMAIN),c['body'])]
-    if remaining or verdict.get('result') in ('verified-not-done','close-declined'):
-        return 'finish-remaining',flags,notes + remaining + verdict.get('remaining',[]),merge
-    if required and not recorded or missing:
-        return 'deployed-acceptance',flags,notes,merge
-    return ('finish-remaining' if reopened else 'verify-close'),flags,notes,merge
 
 
 def normalize(source):
@@ -205,6 +163,14 @@ def normalize(source):
         for field in ('labels','assignees','reports','paths','failedChecks','requiredCriteria'):
             if not all(isinstance(x,str) and x.strip() for x in i.get(field,[])):
                 raise RecordError('ranker item has invalid source facts')
+        if type(i.get('endedFreezes',[])) is not list or not all(
+                type(name) is str and name.strip() for name in i.get('endedFreezes',[])):
+            raise RecordError('ended freezes require nonempty scoped names')
+        for gate in i.get('redGateDigests',[]):
+            _sha(gate['revision'])
+            if (type(gate.get('prOnly')) is not bool or
+                    not all(isinstance(gate.get(field),str) and gate[field].strip() for field in ('step','evidence'))):
+                raise RecordError('invalid head-bound red gate digest')
         for field in ('closes','blockedBy'):
             for number in i.get(field,[]):
                 _number(number)
@@ -289,6 +255,52 @@ def registry_check(registry, repo):
             raise RecordError('invalid dispatch restriction')
 
 
+def prose_hold(item, k, edges, items, settings):
+    q=settings.get('queue_hold',{})
+    exceptions=q.get('not_holds',{})
+    operation=exceptions.get('operation_decision_is_gate',
+        r'enables no (deployed )?flag|PR only|activation requires a separate|remain separately marked operator decisions')
+    policy=settings.get('acceptance_history',{})
+    entries=[(item.get('bodyConfirmedAt',item['createdAt']),item['body'])]
+    entries.extend((c['at'],c['body']) for c in item['comments'][-4:])
+    stops=[]
+    approvals=[]
+    unclear=False
+    for at,raw in entries:
+        text=clean(raw,policy)
+        for sentence in re.split(r'[.!?;\n]',text):
+            refs=local_refs(local_text(sentence,item['repository']))
+            ended=bool(refs) and all(any(p['number']==n and complete(p) for p in items.values()) for n in refs)
+            freeze=any(name.casefold() in sentence.casefold() for name in item.get('endedFreezes',[]))
+            freeze_hold=match(r'\bfreeze\b.*\bhold (?:added )?until',sentence)
+            if match(r'\b(?:owner|operator) approved (?:this|the) (?:PR|pull request)\b',sentence):
+                approvals.append(instant(at))
+            if any(match(p,sentence) for p in q.get('stop_patterns',[STOP])):
+                bound_end=(ended and match(r'(?:until|after|waiting for|depends on)\s+#',sentence)) or (freeze and freeze_hold)
+                operational=(match(operation,sentence) or
+                             match(operation,text) and match(r'do not (?:apply|activate)',sentence))
+                operational=operational and not match(r'do not (?:merge|land|mark ready)',sentence)
+                parked=match(r'this draft is parked while #[0-9]+.*stays first',sentence)
+                if parked and not match(r'do not|remains held|operator hold',sentence):
+                    continue
+                if not bound_end and not operational:
+                    stops.append(instant(at))
+            elif freeze_hold and not freeze:
+                stops.append(instant(at))
+            if not match(operation,sentence) and any(match(p,sentence) for p in q.get('unclear_patterns',[UNCLEAR])):
+                unclear=True
+    if stops:
+        return 'unclear' if approvals and max(approvals)>max(stops) else 'work-hold'
+    if any(hard and not complete(items.get(dep)) for dep,(_,hard) in edges[k].items()):
+        return 'named-blocker'
+    ended_stack=any(complete(p) and p.get('head')==item.get('base') and
+                    p.get('headRepository',p['repository'])==item.get('baseRepository',item['repository'])
+                    for p in items.values() if p.get('head'))
+    if unclear or item.get('base',settings['default_branch'])!=settings['default_branch'] and not ended_stack:
+        return 'unclear'
+    return 'merge-gate'
+
+
 def hold(item,k,edges,items,reg,settings):
     reasons,notes,flags = [],[],[]
     labels = set(item['labels'])
@@ -326,18 +338,14 @@ def hold(item,k,edges,items,reg,settings):
         elif marker:
             classification='fold-in'
             fold = int(marker.group(3))
-        elif any(l.startswith('agent-blocked:') for l in labels) or 'governed-hold' in reasons or any(
-                match(p,text) for p in q.get('stop_patterns',[STOP])):
+        elif any(l.startswith('agent-blocked:') for l in labels) or 'governed-hold' in reasons:
             classification='work-hold'
-        elif any(hard and not complete(items.get(dep)) for dep,(_,hard) in edges[k].items()):
-            classification='named-blocker'
-        elif (item.get('base',settings['default_branch'])!=settings['default_branch'] or any(
-                match(p,text) for p in q.get('unclear_patterns',[UNCLEAR]))):
-            classification='unclear'
-            flags.append('check-hold')
         else:
-            classification='merge-gate'
-            if q.get('retired_premerge_signoff') is True and match(r'gallery|pre-merge sign-off',text):
+            classification=prose_hold(item,k,edges,items,settings)
+            if classification=='unclear':
+                flags.append('check-hold')
+            if classification=='merge-gate' and q.get('retired_premerge_signoff') is True and match(
+                    r'gallery|video|(?:owner|pre-merge) sign-off',text):
                 notes.append('pre-merge sign-off retired; needs review and checks')
         if classification in ('work-hold','fold-in'):
             reasons.append(classification)
@@ -398,6 +406,29 @@ def components(items,vehicles,verdicts,digests):
     return groups.values(),proposals
 
 
+def systemic_steps(items,settings):
+    """Count distinct open PRs with a current red digest for the same PR-only step."""
+    failures=defaultdict(set)
+    retired=defaultdict(set)
+    for k,i in items.items():
+        if not k.startswith('pull-request:') or i['state']!='OPEN' or i.get('checks') not in ('failure','error'):
+            continue
+        for gate in i.get('redGateDigests',[]):
+            if (gate['revision']!=i.get('revision') or gate.get('check',gate['step']) not in i.get('failedChecks',[])
+                    or gate.get('prOnly') is not True or not gate['evidence']):
+                continue
+            step=gate['step']
+            failures[step].add(k)
+            rules=settings.get('retired_rules',[])
+            if gate.get('rule') in rules:
+                retired[step].add(gate['rule'])
+            elif (not gate.get('rule') and 'pre-merge sign-off' in rules and
+                  match(r'^rerun after sign[- ]off[.!]?$',gate.get('message','').strip())):
+                retired[step].add('pre-merge sign-off')
+    return {step:{'prs':sorted(prs),'retired_rules':sorted(retired[step])}
+            for step,prs in sorted(failures.items()) if len(prs)>=3}
+
+
 def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
     items = normalize(source)
     repo = _repo(source['repository'])
@@ -419,7 +450,9 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
     keys = {}
     for k,i in items.items():
         # Include all inputs affecting classification, including current blocker states.
-        keys[k]=digest([k,i.get('base'),text_parts(i),i['labels'],settings,reg,i.get('owner'),i.get('assignees'),
+        stack=[(p['number'],p['state'],p.get('stateReason'),p.get('headRepository')) for p in items.values()
+               if p.get('head') and p['head']==i.get('base')]
+        keys[k]=digest(['hold-v2',stack,k,i.get('base'),i.get('bodyConfirmedAt',i['createdAt']),i['comments'][-4:],i.get('endedFreezes'),text_parts(i),i['labels'],settings,reg,i.get('owner'),i.get('assignees'),
                         {dep:[edge,complete(items.get(dep))] for dep,edge in edges[k].items()}])
         result=(hold_cache or {}).get(keys[k])
         if result is None:
@@ -461,6 +494,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             child_node=cycle_id.get(child,child)
             if parent_node!=child_node:
                 dag[parent_node][child_node]=max(confidence,dag[parent_node].get(child_node,0))
+    pr_steps=systemic_steps(items,settings)
     rows = []
     batches = defaultdict(list)
     for members in groups:
@@ -527,6 +561,9 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
                        0 <= (now-instant(verdict['at'])).total_seconds() <= 300)
         if typ in ('verify-close','deployed-acceptance','finish-remaining') and not current:
             group_flags.add('check-verdict')
+        rule_type=typ
+        if typ=='verify-close' and 'check-verdict' in group_flags:
+            typ='deployed-acceptance'
         # Treat each strongly connected prerequisite component as one graph vertex.
         # Distinct downstream items retain their own weight, including group unions.
         weights = {}
@@ -560,6 +597,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         path = any('operator-p0' in reasons[k] for k in weights) or any(
             'operator-p0' in reasons[item_key(parent)] for parent in parents)
         systemic = bool(labels & {'systemic','systemic-blocker'}) or any(
+            set(members).intersection(step['prs']) for step in pr_steps.values()) or any(
             sum(j['state']=='OPEN' and j['kind'] in ('pr','pull-request') and check in j.get('failedChecks',[])
                 for j in items.values())>=3 for check in set(i.get('failedChecks',[])) & set(source.get('mainFailures',[])))
         unmet_stack=any(items.get(dep,{}).get('head')==i.get('base') and dep.startswith('pull-request:') for dep in blockers)
@@ -595,24 +633,26 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         d = directives[anchor]
         level = d.get('level',max(1,min(3,level-d.get('promote',0)+d.get('demote',0))))
         pool = 'guest' if typ!='deployed-acceptance' and not reports and not labels & {'security','sensitive','local-only'} and all(
-            items[k].get('guestSafe') is True and not endpoint(items[k]) for k in members) else 'local'
+            items[k].get('guestSafe') is True and not endpoint(items[k],settings) for k in members) else 'local'
         if level==3 and days(now,max((items[k].get('lastActivityAt',items[k]['createdAt']) for k in members),
                                       key=instant))>60:
             group_notes.append('idle over 60 days; review disposition')
-        if typ=='deployed-acceptance' and not serving(i,merge,now):
+        if rule_type=='deployed-acceptance' and not serving(i,merge,now,settings):
             group_flags.add('waits-on-deploy')
             group_notes.append(f"waits on deploy of #{_number(merge['number'])}")
         if typ in ('deployed-acceptance','verify-close') and verdict.get('result')=='verified-done' and merge and fresh and not excluded and not group_flags and (
-                verified(i,merge,verdict,now,settings)):
-            batch = 'staging_acceptance' if i.get('operatorAcceptance') or merge and match(
-                r'(?:owner|operator) (?:staging |deployed )?acceptance',i['body']+' '+' '.join(c['body'] for c in i['comments'])) else 'verified_done'
+                verified(i,merge,verdict,now,settings,deployed=rule_type=='deployed-acceptance')):
+            policy=settings.get('acceptance_history',{})
+            request=clean(i['body']+' '+' '.join(c['body'] for c in i['comments']),policy)
+            batch = 'staging_acceptance' if i.get('operatorAcceptance') or match(
+                r'(?:owner|operator) (?:staging |deployed )?acceptance',request) else 'verified_done'
             batches[batch].append({'item':vehicle,'digest':content,'evidence':verdict['evidence'],
                                    'proposed_comment':{'merge_revision':merge['revision'],
-                                       'environment':endpoint(i),'serving_revision':verdict.get('servingRevision'),
+                                       'environment':endpoint(i,settings),'serving_revision':verdict.get('servingRevision'),
                                        'passed':verdict['passed'],'observations':verdict.get('observations',{})}})
             excluded.add('operator-proposal')
         rows.append(dict(key=vehicle,anchor=anchor,members=members,pool=pool,level=level,parts=parts,
-                         total=sum(parts.values()),work='blocked' if blocked_acceptance else typ,flags=sorted(group_flags),reasons=sorted(excluded),
+                         total=sum(parts.values()),stage1=bool(merge or 'acceptance-history-incomplete' in extra),rule_work='blocked' if blocked_acceptance else rule_type,work='blocked' if blocked_acceptance else typ,flags=sorted(group_flags),reasons=sorted(excluded),
                          notes=group_notes,blockers=sorted(blockers),dependents=weights,BV=bv,
                          digest=content,merge_number=merge['number'] if merge else None,digests={k:digests[k] for k in members},steps=steps,path=bool(path),
                          oldest=items[members[0]]['createdAt'],position=d.get('position'),
@@ -625,16 +665,18 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         if i['state']!='OPEN' or rapid:
             dispositions[k] = {'state':i['state'],'reason':i.get('stateReason'),
                                'reopened_within_72h':rapid,'confirmed':False}
-            merges = sorted(i.get('merges',[]),key=lambda m:instant(m['at']))
+            merges = deliveries(i,settings.get('acceptance_history',{}))
             v = verdicts.get(digests[k],{})
             if (fresh and i['historyComplete'] and complete(i) and merges and
                     'operator-p0' not in reasons[k] and v.get('result')=='verified-done'):
-                dispositions[k]['confirmed'] = verified(i,merges[-1],v,now,settings)
+                work,guards,_,anchor=acceptance(i,v,settings)
+                if anchor and not guards and work in ('verify-close','deployed-acceptance'):
+                    dispositions[k]['confirmed'] = verified(i,anchor,v,now,settings,deployed=work=='deployed-acceptance')
     sizes={'verified_done':20,'staging_acceptance':20,'stale_drafts':20,'fold_ins':20} | settings.get('close_batches',{})
     if any(type(n) is not int or not 1<=n<=20 for n in sizes.values()):
         raise RecordError('proposal batch sizes must be between 1 and 20')
     cross_refs={k:sorted(set(re.findall(r'(?<![\w/])([\w.-]+/[\w.-]+#\d+)',i['body']+' '+i['title']))) for k,i in items.items()}
-    return dict(cross_repository={k:[v for v in refs if v.split('#')[0].lower()!=repo] for k,refs in cross_refs.items() if refs},
+    return dict(systemic_steps=pr_steps,cross_repository={k:[v for v in refs if v.split('#')[0].lower()!=repo] for k,refs in cross_refs.items() if refs},
                 edges={k:{dep:{'confidence':w,'hard':hard} for dep,(w,hard) in v.items()} for k,v in edges.items()},
                 deliveries={pr:{issue:1 for issue,prs in vehicles.items() if pr in prs} for pr in {p for prs in vehicles.values() for p in prs}},
                 policy_digest=digest(settings),verdict_cache_keys=sorted(verdicts),
@@ -644,24 +686,15 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
                 batches={k:[v[n:n+sizes[k]] for n in range(0,len(v),sizes[k])] for k,v in batches.items()})
 
 
-def endpoint(item):
-    if item.get('environment'):
-        return item['environment']
-    text = ' '.join([item['body'],*(c['body'] for c in item['comments'])])
-    if match(r'\b(prod|production)\b',text):
-        return 'production'
-    return 'staging' if match(DEPLOY,text) else None
-
-
-def serving(item,merge,now):
-    environment = endpoint(item) or 'staging'
+def serving(item,merge,now,settings):
+    environment = endpoint(item,settings) or 'staging'
     receipt = item.get('serving',{})
     return bool(merge and receipt.get('environment')==environment and receipt.get('revision')
                 and receipt.get('at') and 0 <= (now-instant(receipt['at'])).total_seconds() <= 300
                 and merge['revision'] in receipt.get('ancestors',[])+[receipt['revision']])
 
 
-def verified(item,merge,verdict,now,settings):
+def verified(item,merge,verdict,now,settings,deployed=False):
     required = item.get('requiredCriteria',[])
     return bool(verdict.get('evidence') and verdict.get('revision')==merge['revision']
                 and merge.get('onDefault') is True and verdict.get('checksPassed') is True
@@ -670,7 +703,7 @@ def verified(item,merge,verdict,now,settings):
                 and 0 <= (now-instant(verdict['at'])).total_seconds() <= 300
                 and instant(verdict['at'])>=instant(merge['at'])
                 and required and set(required)<=set(verdict.get('passed',[]))
-                and (not endpoint(item) or serving(item,merge,now) and
-                     verdict.get('environment')==endpoint(item) and
+                and (not deployed and not endpoint(item,settings) or serving(item,merge,now,settings) and
+                     verdict.get('environment')==(endpoint(item,settings) or 'staging') and
                      verdict.get('servingRevision')==item['serving']['revision'] and
                      all(verdict.get('observations',{}).get(c) for c in required)))
