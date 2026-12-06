@@ -7,10 +7,11 @@ from . import t3_readback, t3_review
 
 # The existing delivery lane owns capacity, source, PR, grant and decision.
 # Native stage receipts supply immutable ancestry alongside that evolving state.
+ENDPOINT_STATES = {'human-review', 'merged'}
 STATES = {
     'reproduce': {'selected'}, 'diagnose': {'selected'}, 'plan': {'selected'},
     'implement': {'selected'}, 'test': {'selected', 'awaiting-review'}, 'review': {'review-reserved'},
-    'ship': {'publication', 'human-review'}, 'verify': {'human-review', 'merged'},
+    'ship': {'publication', 'human-review'}, 'verify': ENDPOINT_STATES | {'externally-merged'},
 }
 RETURNS = {
     'implement': {'local-candidate', 'published'},
@@ -81,7 +82,7 @@ def bind(board, project, req, lane, binding, evidence):
     t3_review.launch_route(native, binding['request_id'])
     endpoint = _text(native.get('endpoint'), 'requested endpoint')
     endpoint_state = native.get('endpoint_state')
-    if (endpoint_state not in STATES['verify'] or binding.get('endpoint_state', endpoint_state) != endpoint_state
+    if (endpoint_state not in ENDPOINT_STATES or binding.get('endpoint_state', endpoint_state) != endpoint_state
             or binding.get('endpoint', endpoint) != endpoint):
         raise Conflict('requested endpoint changed')
     _orders(board, project, native)
@@ -112,10 +113,20 @@ def _assignment(lane, req, evidence, binding):
 
 
 def _verify_candidate(lane, native):
-    pair = lane.get('local_candidate') or lane
+    pair = lane if lane['state'] in {'merged', 'externally-merged'} else lane.get('local_candidate') or lane
     if not pair.get('head') or not pair.get('base') or any(
             native.get(k) != pair[k] for k in ('head', 'base')):
         raise Conflict('native stage differs from the current head and base')
+
+
+def _check_endpoint(lane, binding, native):
+    external = lane['state'] == 'externally-merged'
+    required_state = 'merged' if external else lane['state']
+    if (binding['endpoint_state'] != required_state or native.get('endpoint') != binding['endpoint']
+            or native.get('merge_commit') != lane.get('merge_commit')):
+        raise Conflict('verification requires the requested endpoint and actual merge revision')
+    if external and (native.get('execution_mode') != 'read-only' or _number(native.get('pr')) != lane['pr']):
+        raise Conflict('external merge verification requires read-only custody of the recorded PR')
 
 
 def _admit(board, project, req, lane, evidence, binding):
@@ -123,9 +134,10 @@ def _admit(board, project, req, lane, evidence, binding):
     _orders(board, project, native)
     session, stage = assignment['thread'], assignment['stage']
     grant = board._grant(project)
+    external_verify = stage == 'verify' and lane['state'] == 'externally-merged'
     if (lane.get('stage_assignment') or lane['state'] not in STATES[stage]
             or lane['grant'] != grant['grant_id'] or lane.get('grant_hold') or lane.get('identity_conflict')
-            or lane.get('eligibility_holds') or lane.get('unapproved_merge_seen')
+            or lane.get('eligibility_holds') or (lane.get('unapproved_merge_seen') and not external_verify)
             or lane['capability'] in board._prerequisites(project)
             or lane.get('dispatch_operation') or lane.get('session')
             or native.get('status') != 'running' or native.get('authority_verified') is not True):
@@ -164,8 +176,8 @@ def _admit(board, project, req, lane, evidence, binding):
             raise Conflict('shipping the merge needs exact-candidate owner approval')
     if stage == 'verify':
         current = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
-        if (binding['endpoint_state'] != lane['state'] or binding.get('verified_candidate') == current
-                or native.get('merge_commit') != lane.get('merge_commit')):
+        _check_endpoint(lane, binding, native)
+        if binding.get('verified_candidate') == current:
             raise Conflict('verification requires the outstanding endpoint and candidate')
     # Every run is unique. Only the accepted writer can continue its original task.
     prior = board.db.execute(
@@ -305,9 +317,7 @@ def _return(board, project, req, lane, evidence, binding):
         _fields(observation, ['evidence'])
         _text(observation['evidence'], 'stage result')
         if stage == 'verify':
-            if (native.get('endpoint') != binding['endpoint'] or lane['state'] != binding['endpoint_state']
-                    or native.get('merge_commit') != lane.get('merge_commit')):
-                raise Conflict('endpoint readback differs from the requested merged candidate')
+            _check_endpoint(lane, binding, native)
             binding['verified_candidate'] = {k: lane.get(k) for k in ('head', 'base', 'merge_commit')}
             binding['verified_endpoint'] = observation['evidence']
     provenance = lane.pop('stage_provenance', None)

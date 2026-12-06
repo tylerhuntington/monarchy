@@ -2,11 +2,15 @@
 import contextlib
 import io
 import json
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from monarchy import supervision
 from monarchy.__main__ import main
 from monarchy.backlog import Backlog
 from monarchy.config import ConfigError
@@ -16,6 +20,7 @@ from monarchy.preferences import Preferences, digest
 from monarchy.records import Conflict, RoyaltyRecords
 from monarchy.variants import ROOT
 from test_approval import source
+import test_conductor_transport as conductor
 import test_delivery as delivery
 
 PROJECT = delivery.PROJECT
@@ -359,6 +364,57 @@ class IssueParentTests(unittest.TestCase):
             self.call('return', self.stage('verify', 'return', endpoint='other'))
         self.call('return', self.stage('verify', 'return'))
         self.assertEqual(self.lane()['issue_parent']['verified_endpoint'], 'native-result')
+
+    def verify_external_merge(self, *, inventory_first):
+        self.publish_for_review()
+        decision = self.qualified_round()
+        merge = dict(pr=12, head=delivery.HEAD, base=delivery.BASE, merge_commit='c'*40)
+        if inventory_first:
+            inventory = delivery.DeliveryTests.native_input(self, 12, 'PullRequest', headRefOid=delivery.HEAD,
+                            baseRefOid=delivery.BASE, headRefName='work/item-1', state='MERGED', merged=True)
+            self.call('refill', self.request('refill', **inventory))
+            self.assertIn('unapproved_merge_seen', self.lane())
+        self.legacy_observe('external-merge', **merge, merge_ref='observed-merge')
+        before = self.lane()
+        self.assertEqual(before['state'], 'externally-merged')
+        self.assertEqual(before['approval'], 'no-matching-owner-approval')
+        superseded = self.records.get_decision(decision['decision_id'])
+        self.assertEqual(superseded['state'], 'superseded')
+        answer = self.root / 'late-answer.json'
+        answer.write_text('{"accept":true}')
+        with self.assertRaises(SystemExit):
+            self.cli('answer', decision['decision_id'], str(answer), '--revision', '1', '--owner-message', 'late')
+        with self.assertRaises(SystemExit):
+            self.legacy_observe('endpoint-settled', **merge, endpoint='staging', evidence='claim')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('ship'))
+        proof = dict(pr=12, execution_mode='read-only')
+        for action in ('admit', 'return'):
+            for change in (dict(endpoint='production'), dict(merge_commit='f'*40), dict(head='e'*40),
+                           dict(base='e'*40), dict(pr=13), dict(execution_mode='writer'), dict(parent='sibling')):
+                with self.subTest(action=action, change=change), self.assertRaises(SystemExit):
+                    self.call(action, self.stage('verify', action, **{**proof, **change}))
+            request = self.stage('verify', action, **proof)
+            self.call(action, request)
+            self.assertTrue(self.call(action, request)['replayed'])
+        after = self.lane()
+        self.assertEqual(after['issue_parent']['verified_endpoint'], 'native-result')
+        self.assertEqual(after['issue_parent']['verified_candidate'],
+                         {k: merge[k] for k in ('head', 'base', 'merge_commit')})
+        for key in ('state', 'approval', 'merge_ref', 'merge_commit', 'unapproved_merge_seen'):
+            self.assertEqual(after.get(key), before.get(key))
+        self.assertEqual(after.get('prior_decision_id'), before.get('prior_decision_id'))
+        self.assertEqual(self.records.get_decision(decision['decision_id']), superseded)
+        self.assertEqual(after['pr'], merge['pr'])
+        self.assertNotIn('decision_id', after)
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', attempt='-again', **proof))
+
+    def test_parent_verifies_external_merge_without_approving_it(self):
+        self.verify_external_merge(inventory_first=False)
+
+    def test_parent_verifies_external_merge_after_inventory_reconciliation(self):
+        self.verify_external_merge(inventory_first=True)
 
     def test_capability_recovery_preserves_bound_parent_before_first_child(self):
         self.activate()
@@ -929,6 +985,119 @@ class IssueParentTests(unittest.TestCase):
             self.legacy_observe('endpoint-settled', **endpoint)
             self.cli(*pin)
             self.assertEqual(self.prefs.installation_profile()['id'], 't3')
+
+    def register_conductor_reader(self):
+        reader = dict(session_id=conductor.SOURCE, workspace_id=conductor.SOURCE_WORKSPACE, repo=PROJECT)
+        emissary = dict(session_id=conductor.SESSION, workspace_id=conductor.WORKSPACE, repo=PROJECT)
+        path = self.root / 'reader.json'
+        path.write_text(json.dumps(dict(task_id='reader', owner=conductor.SOURCE, repository=PROJECT,
+            metadata=dict(execution_mode='read-only', authority_ref='grant', brief='Inspect source',
+                          binding=reader, royalty_id='project-team', emissary_binding=emissary))))
+        return self.cli('register', str(path))
+
+    def test_profile_selection_waits_for_worker_question_and_exact_answer_delivery(self):
+        with self.legacy_transition() as pin:
+            task = self.register_conductor_reader()
+            path = self.root / 'answer.json'
+            profile = task['metadata']['binding']['profile']
+            source_read = [conductor.workspace(conductor.SOURCE_WORKSPACE),
+                           conductor.status(conductor.SOURCE, conductor.SOURCE_WORKSPACE),
+                           dict(conductor.session(conductor.SOURCE), model=profile['model'],
+                                effort=profile['effort'], fastMode=profile['fast_mode'])]
+            envelope = dict(version=1, kind='monarchy.report', royalty_id='project-team', task_id='reader',
+                            attempt_id='1', report_id=conductor.MESSAGE, sender_session_id=conductor.SOURCE,
+                            recipient_session_id=conductor.SESSION, report=dict(status='decision',
+                                summary='Decision needed', question='Continue with the revised scope?',
+                                evidence=[], next_action='Wait for answer'))
+            read = conductor.Runner([conductor.workspace(), conductor.status(), conductor.session(),
+                                     conductor.event(text=conductor.report_text(envelope)), *source_read])
+            with patch('monarchy.__main__.ConductorTransport', return_value=conductor.ConductorTransport(read)):
+                self.cli('ingest', 'reader', 'native-event')
+            self.assertEqual(self.cli('tick', 'reader')['consumed'], 1)
+            decision = self.records.list_decisions(task_id='reader')[0]['decision_id']
+            for state in ('owner_decision', 'deliver_answer', 'deliver_prepared_operation'):
+                self.assertEqual(self.cli('status', 'reader')['next_action'], state)
+                with self.subTest(state=state), self.assertRaises(SystemExit):
+                    self.cli(*pin)
+                self.assertIsNone(self.prefs.installation_profile())
+                if state == 'owner_decision':
+                    path.write_text('{"accept":true}')
+                    self.cli('answer', decision, str(path), '--revision', '1', '--owner-message', 'owner-answer')
+                if state == 'deliver_answer':
+                    op = self.cli('prepare-answer', decision)['operation_id']
+            request = self.records.get_operation(op)['request']
+            observed = conductor.event(text=request['text'], request_id=request['message_id'],
+                                       sender=None, destination=conductor.SOURCE)
+            send = conductor.Runner([*source_read, {}, conductor.page(), *source_read, conductor.page([observed])])
+            with patch('monarchy.__main__.ConductorTransport', return_value=conductor.ConductorTransport(send)):
+                self.assertEqual(self.cli('deliver', op)['state'], 'unknown')
+                with self.assertRaises(SystemExit):
+                    self.cli(*pin)
+                self.assertEqual(self.cli('deliver', op)['state'], 'confirmed')
+                self.assertEqual(self.cli('prepare-answer', decision)['operation_id'], op)
+                self.assertEqual(self.cli('deliver', op)['state'], 'confirmed')
+                writes = [args for args, _ in send.calls if args[2:4] == ['message', 'create']]
+                self.assertEqual(len(writes), 1)
+            self.cli(*pin)
+            self.assertEqual(self.prefs.installation_profile()['id'], 't3')
+
+    def test_conductor_receive_and_profile_selection_serialize_across_restarts(self):
+        with self.legacy_transition() as pin:
+            self.register_conductor_reader()
+            payload = dict(status='progress', summary='Inspected source', routine=True,
+                           evidence=[], next_action='Finish the inspection')
+            receipt = dict(envelope=dict(report_id='native-progress', report=payload))
+            connect = sqlite3.connect
+
+            def competing_cli(*args):
+                # Zero busy timeout makes lock contention deterministic.
+                def no_wait(path, **kwargs):
+                    return connect(path, **{**kwargs, 'timeout': 0})
+                with patch('sqlite3.connect', side_effect=no_wait), self.assertRaises(SystemExit):
+                    self.cli(*args)
+
+            def receive(*args):
+                competing_cli(*pin)
+                return receipt
+
+            with patch.object(conductor.ConductorTransport, 'accept_report',
+                              side_effect=conductor.TransportError('native read timed out')):
+                with self.assertRaises(SystemExit):
+                    self.cli('ingest', 'reader', 'native-event')
+            with patch.object(conductor.ConductorTransport, 'accept_report', side_effect=receive):
+                accepted = self.cli('ingest', 'reader', 'native-event')
+            self.assertIsNone(self.prefs.installation_profile())
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            with patch.object(conductor.ConductorTransport, 'accept_report', return_value=receipt):
+                self.assertEqual(self.cli('ingest', 'reader', 'native-event'), accepted)
+
+            # Consume the durable report in a new process. Replays keep its receipt.
+            tick = subprocess.run([sys.executable, '-m', 'monarchy', '--state', str(self.db),
+                                   'tick', 'reader'], check=True, capture_output=True, text=True)
+            self.assertEqual(json.loads(tick.stdout)['consumed'], 1)
+            with patch.object(conductor.ConductorTransport, 'accept_report', return_value=receipt):
+                replay = self.cli('ingest', 'reader', 'native-event')
+            self.assertEqual(replay['sequence'], accepted['sequence'])
+            self.assertTrue(replay['processed_at'])
+            self.assertEqual(self.cli('tick', 'reader')['consumed'], 0)
+
+            check_answers = supervision.has_outstanding_worker_answer
+
+            def check_during_pin(db):
+                competing_cli('ingest', 'reader', 'later-event')
+                return check_answers(db)
+
+            with patch.object(conductor.ConductorTransport, 'accept_report') as read:
+                with patch.object(supervision, 'has_outstanding_worker_answer', side_effect=check_during_pin) as check:
+                    self.cli(*pin)
+                    check.assert_called_once()
+                with self.assertRaises(SystemExit):
+                    self.cli('ingest', 'reader', 'later-event')
+                read.assert_not_called()
+            events = self.records._connection.execute(
+                'SELECT event_id FROM events WHERE task_id=?', ('reader',)).fetchall()
+            self.assertEqual([event['event_id'] for event in events], ['native-progress'])
 
     def test_closed_cycle_archives_release_switch_but_pending_reports_hold(self):
         with self.legacy_transition() as pin:

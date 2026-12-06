@@ -15,6 +15,30 @@ def identity(kind, value):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, 'monarchy:' + kind + ':' + value))
 
 
+def answer_operation_id(decision_id, revision):
+    return identity('answer-operation', decision_id + ':' + str(revision))
+
+
+def has_outstanding_worker_answer(db):
+    """Check native worker decisions under the installation pin's write lock."""
+    decisions = db.execute("""
+        SELECT d.decision_id, d.revision, d.task_id, d.state
+        FROM decisions d JOIN tasks t ON t.task_id=d.task_id
+        WHERE d.state IN ('pending','answered') AND json_type(t.metadata,'$.binding')='object'
+    """)
+    for decision in decisions:
+        if decision['state'] == 'pending':
+            return True
+        operation = answer_operation_id(decision['decision_id'], decision['revision'])
+        if not db.execute("""
+            SELECT 1 FROM operations WHERE operation_id=? AND task_id=? AND kind='send_message'
+                AND state='confirmed' AND json_extract(request,'$.decision_id')=?
+                AND json_extract(request,'$.decision_revision')=?
+        """, (operation, decision['task_id'], decision['decision_id'], decision['revision'])).fetchone():
+            return True
+    return False
+
+
 def agent_name(descriptor):
     """Make a readable display name; task and native session identities stay intact."""
     if not isinstance(descriptor, str):
@@ -81,23 +105,25 @@ class Royalty:
     def ingest(self, task_id, native_event_id):
         """Receive a report using native identity, never shared checkout files."""
         from .issue_parent import require_portable_transport
-        require_portable_transport(self.records)
-        if self.transport is None:
-            raise RecordError('a native transport is required')
-        task = self.records.get_task(task_id)
-        meta = routing_metadata(task['metadata'])
-        binding = meta['binding']
-        member = {**binding, 'royalty_id': meta['royalty_id'], 'task_id': task_id,
-                  'attempt_id': str(task['generation']), 'role': 'worker'}
-        result = self.transport.accept_report(native_event_id, meta['royalty_id'],
-                                               meta['emissary_binding'], {task['owner']: member})
-        envelope = result['envelope']
-        report = envelope['report']
-        from .conversation import effective_config, lint_text
-        lint_text(report['summary'], effective_config(self.records, task['repository']), 'reports')
-        kind = 'completed' if report['status'] == 'complete' else report['status']
-        return self.records.record_event(envelope['report_id'], task_id, task['generation'],
-                                         task['owner'], kind, report)
+        # The bounded native read and its receipt use the same write lock as profile selection.
+        with self.records._transaction():
+            require_portable_transport(self.records)
+            if self.transport is None:
+                raise RecordError('a native transport is required')
+            task = self.records.get_task(task_id)
+            meta = routing_metadata(task['metadata'])
+            binding = meta['binding']
+            member = {**binding, 'royalty_id': meta['royalty_id'], 'task_id': task_id,
+                      'attempt_id': str(task['generation']), 'role': 'worker'}
+            result = self.transport.accept_report(native_event_id, meta['royalty_id'],
+                                                   meta['emissary_binding'], {task['owner']: member})
+            envelope = result['envelope']
+            report = envelope['report']
+            from .conversation import effective_config, lint_text
+            lint_text(report['summary'], effective_config(self.records, task['repository']), 'reports')
+            kind = 'completed' if report['status'] == 'complete' else report['status']
+            return self.records._record_event(envelope['report_id'], task_id, task['generation'],
+                                              task['owner'], kind, report)
 
     def inbox(self, *, actor='queen', limit=100):
         # Presentation is not processing. Reopening shows the same pending batch.
@@ -148,7 +174,7 @@ class Royalty:
         states = {o['state'] for o in active}
         confirmed = {o['operation_id'] for o in operations if o['state'] == 'confirmed'}
         undelivered = [d for d in decisions if d['state'] == 'answered' and
-                       identity('answer-operation', d['decision_id'] + ':' + str(d['revision'])) not in confirmed]
+                       answer_operation_id(d['decision_id'], d['revision']) not in confirmed]
         complete = False
         if any(d['state'] == 'pending' for d in decisions):
             next_action, owner = 'owner_decision', 'queen'
@@ -255,7 +281,7 @@ class Royalty:
                            'owner_message': decision['owner_message'],
                            'answered_by': decision['answered_by']}, sort_keys=True)
         operation = prepare_message(task['task_id'], binding, text,
-                                    operation_id=identity('answer-operation', key),
+                                    operation_id=answer_operation_id(decision_id, decision['revision']),
                                     message_id=identity('answer-message', key))
         operation['request'].update(generation=task['generation'], decision_id=decision_id,
                                     decision_revision=decision['revision'])

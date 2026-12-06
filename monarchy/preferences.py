@@ -241,9 +241,10 @@ class Preferences:
             if self._selection(project, profile) != selection:
                 raise Conflict('installation profile changed during pinning')
             if project is None and selection is not None and self.installation_profile() is None:
+                from .supervision import has_outstanding_worker_answer
                 # put_pin holds the same write transaction as dispatch preparation.
                 db = self.records._connection
-                if db.execute("""
+                if has_outstanding_worker_answer(db) or db.execute("""
                     SELECT 1 FROM operations WHERE state IN ('prepared','in_flight','unknown')
                     UNION ALL SELECT 1 FROM dispatch_reservations WHERE state='held'
                     UNION ALL SELECT 1 FROM events WHERE processed_at IS NULL
@@ -256,7 +257,7 @@ class Preferences:
                         OR json_extract(data,'$.dispatch_operation') IS NOT NULL
                     LIMIT 1
                 """, system_task_ids('delivery')).fetchone():
-                    raise Conflict('settle Conductor operations, returns, delivery lanes and requested endpoints before selecting T3')
+                    raise Conflict('settle Conductor operations, worker answers, returns, delivery lanes and requested endpoints before selecting T3')
             self._effective_candidate(owner, project, selection)
             self._approved(config)
             review = self._pin_review(owner, project, config, selection)

@@ -738,28 +738,33 @@ class RoyaltyRecords:
             return self.get_task(task_id)
 
     def record_event(self, event_id, task_id, generation, actor, kind, payload):
+        with self._transaction():
+            return self._record_event(event_id, task_id, generation, actor, kind, payload)
+
+    def _record_event(self, event_id, task_id, generation, actor, kind, payload):
+        if not self._connection.in_transaction:
+            raise RecordError("event receipt requires a record transaction")
         for name, value in (("event_id", event_id), ("task_id", task_id), ("actor", actor), ("kind", kind)):
             _identifier(value, name)
         _generation(generation)
         encoded = _payload(payload)
-        with self._transaction():
-            existing = self._connection.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
-            if existing:
-                expected = (task_id, generation, actor, kind, encoded)
-                actual = tuple(existing[key] for key in ("task_id", "generation", "actor", "kind", "payload"))
-                if actual != expected:
-                    raise Conflict("event identity was reused with different content")
-                return self.get_event(event_id)
-            task = self.get_task(task_id)
-            if task["generation"] != generation:
-                raise StaleGeneration("event belongs to a stale task generation")
-            if task["owner"] != actor:
-                raise Conflict("event actor is not the assigned task owner")
-            self._connection.execute(
-                "INSERT INTO events (event_id, task_id, generation, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (event_id, task_id, generation, actor, kind, encoded, _now()),
-            )
+        existing = self._connection.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
+        if existing:
+            expected = (task_id, generation, actor, kind, encoded)
+            actual = tuple(existing[key] for key in ("task_id", "generation", "actor", "kind", "payload"))
+            if actual != expected:
+                raise Conflict("event identity was reused with different content")
             return self.get_event(event_id)
+        task = self.get_task(task_id)
+        if task["generation"] != generation:
+            raise StaleGeneration("event belongs to a stale task generation")
+        if task["owner"] != actor:
+            raise Conflict("event actor is not the assigned task owner")
+        self._connection.execute(
+            "INSERT INTO events (event_id, task_id, generation, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (event_id, task_id, generation, actor, kind, encoded, _now()),
+        )
+        return self.get_event(event_id)
 
     def get_event(self, event_id):
         return self._get("events", "event_id", _identifier(event_id, "event_id"))
