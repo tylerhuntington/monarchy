@@ -365,14 +365,17 @@ class IssueParentTests(unittest.TestCase):
         self.call('return', self.stage('verify', 'return'))
         self.assertEqual(self.lane()['issue_parent']['verified_endpoint'], 'native-result')
 
-    def verify_external_merge(self, *, inventory_first):
+    def scan_merged_pr(self, branch='work/item-1'):
+        inventory = delivery.DeliveryTests.native_input(self, 12, 'PullRequest', headRefOid=delivery.HEAD,
+                        baseRefOid=delivery.BASE, headRefName=branch, state='MERGED', merged=True)
+        self.call('refill', self.request('refill', **inventory))
+
+    def verify_external_merge(self, *, scans):
         self.publish_for_review()
         decision = self.qualified_round()
         merge = dict(pr=12, head=delivery.HEAD, base=delivery.BASE, merge_commit='c'*40)
-        if inventory_first:
-            inventory = delivery.DeliveryTests.native_input(self, 12, 'PullRequest', headRefOid=delivery.HEAD,
-                            baseRefOid=delivery.BASE, headRefName='work/item-1', state='MERGED', merged=True)
-            self.call('refill', self.request('refill', **inventory))
+        for _ in range(scans):
+            self.scan_merged_pr()
             self.assertIn('unapproved_merge_seen', self.lane())
         self.legacy_observe('external-merge', **merge, merge_ref='observed-merge')
         before = self.lane()
@@ -411,10 +414,103 @@ class IssueParentTests(unittest.TestCase):
             self.call('admit', self.stage('verify', attempt='-again', **proof))
 
     def test_parent_verifies_external_merge_without_approving_it(self):
-        self.verify_external_merge(inventory_first=False)
+        self.verify_external_merge(scans=0)
 
     def test_parent_verifies_external_merge_after_inventory_reconciliation(self):
-        self.verify_external_merge(inventory_first=True)
+        self.verify_external_merge(scans=1)
+
+    def test_external_merge_after_repeated_human_review_inventory(self):
+        self.verify_external_merge(scans=2)
+
+    def external_merge_from_reserved_review(self, scans):
+        self.publish_for_review()
+        self.assertEqual(self.lane()['state'], 'review-reserved')
+        for _ in range(scans):
+            self.scan_merged_pr()
+        self.legacy_observe('external-merge', pr=12, head=delivery.HEAD, base=delivery.BASE,
+                            merge_commit='c'*40, merge_ref='external-receipt', stopped_ref='review-not-started')
+        return dict(pr=12, execution_mode='read-only')
+
+    def test_external_endpoint_after_repeated_merged_inventory(self):
+        proof = self.external_merge_from_reserved_review(2)
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        before = self.lane()
+        self.assertIn('source-ineligible', before['eligibility_holds'])
+        self.assertIn('reconcile-observed-external-merge', before['eligibility_holds'])
+        self.cli('control', 'pause', '--owner-message', 'pause')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', **proof))
+        self.resume_delivery('resume-admission')
+        busy = self.stage('verify', **proof)
+        self.events[busy['event']]['occupied'].append('occupied-worker')
+        with self.assertRaises(SystemExit):
+            self.call('admit', busy)
+        self.call('admit', self.stage('verify', **proof))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', attempt='-second', **proof))
+        self.scan_merged_pr('work/other-item')
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', **proof))
+        self.scan_merged_pr()
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', parent='sibling', **proof))
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', authority_verified=False, **proof))
+        self.cli('control', 'pause', '--owner-message', 'pause-return')
+        req = self.stage('verify', 'return', **proof)
+        with self.assertRaises(SystemExit):
+            self.call('return', req)
+        self.resume_delivery('resume-return')
+        self.call('return', req)
+        after = self.lane()
+        for key in ('state', 'approval', 'merge_ref', 'merge_commit', 'unapproved_merge_seen', 'eligibility_holds'):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(after['issue_parent']['verified_endpoint'], 'native-result')
+        for stage in ('ship', 'implement'):
+            with self.assertRaises(SystemExit):
+                self.call('admit', self.stage(stage))
+
+    def renew_scope(self, numbers, cap):
+        file = self.root / 'grant.json'
+        proposal = dict(project=PROJECT, builder_cap=cap)
+        if numbers is not None:
+            proposal['references'] = [dict(kind='issue', number=n) for n in numbers]
+        file.write_text(json.dumps(proposal))
+        box = self.cli('backlog', 'propose', str(file), '--owner-message', 'renew-scope')
+        file.write_text('{"accept":true}')
+        self.cli('answer', box['decision_id'], str(file), '--revision', str(box['revision']),
+                 '--owner-message', 'owner-grant')
+        return self.cli('backlog', 'apply', box['decision_id'])['grant_id']
+
+    def test_external_endpoint_checks_current_grant_at_admission_and_return(self):
+        proof = self.external_merge_from_reserved_review(0)
+        previous = self.lane()['grant']
+        self.renew_scope([2], 2)
+        self.call('refill', self.request('refill', **self.inputs([2])))
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', **proof))
+        self.cli('backlog', 'revoke', PROJECT, '--owner-message', 'withdraw')
+        with self.assertRaises(SystemExit):
+            self.call('admit', self.stage('verify', **proof))
+        admitted_grant = self.renew_scope(None, 2)
+        self.call('refill', self.request('refill', **self.inputs([1])))
+        self.call('admit', self.stage('verify', **proof))
+        self.cli('backlog', 'revoke', PROJECT, '--owner-message', 'withdraw-before-return')
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', **proof))
+        self.renew_scope([2], 3)
+        with self.assertRaises(SystemExit):
+            self.call('return', self.stage('verify', 'return', **proof))
+        verified_grant = self.renew_scope([1], 3)
+        self.call('return', self.stage('verify', 'return', **proof))
+        lane = self.lane()
+        receipt = self.cli('delivery', 'state', PROJECT)['stage_returns'][-1]
+        self.assertEqual((receipt['original_grant'], receipt['admission_grant'], receipt['verification_grant']),
+                         (previous, admitted_grant, verified_grant))
+        self.assertEqual(lane['grant'], previous)
+        self.assertEqual(lane['merge_ref'], 'external-receipt')
+        self.assertEqual(lane['approval'], 'no-matching-owner-approval')
+        self.assertEqual(lane['issue_parent']['verified_endpoint'], 'native-result')
 
     def test_capability_recovery_preserves_bound_parent_before_first_child(self):
         self.activate()
@@ -835,6 +931,14 @@ class IssueParentTests(unittest.TestCase):
     def test_blocked_writer_releases_only_after_quiescence(self):
         self.settle_writer('blocked', 'completed')
 
+    def resume_delivery(self, ref='resume'):
+        box = self.cli('control', 'resume', '--owner-message', ref)
+        answer = self.root / 'answer.json'
+        answer.write_text('{"accept":true}')
+        self.cli('answer', box['decision_id'], str(answer), '--revision', str(box['revision']),
+                 '--owner-message', ref + '-confirmed')
+        self.cli('control', 'apply', box['decision_id'])
+
     def test_deferred_return_after_pause_persists_evidence_and_wake_across_replay(self):
         self.activate()
         self.bind()
@@ -848,12 +952,7 @@ class IssueParentTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.call(action, attempted)
         self.assertEqual(before, self.cli('delivery', 'state', PROJECT))
-        box = self.cli('control', 'resume', '--owner-message', 'resume')
-        answer = self.root / 'answer.json'
-        answer.write_text('{"accept":true}')
-        self.cli('answer', box['decision_id'], str(answer), '--revision', str(box['revision']),
-                 '--owner-message', 'resume-confirmed')
-        self.cli('control', 'apply', box['decision_id'])
+        self.resume_delivery()
         self.call('return', req)
         state = self.cli('delivery', 'state', PROJECT)
         receipt = state['stage_returns'][0]
@@ -995,24 +1094,30 @@ class IssueParentTests(unittest.TestCase):
                           binding=reader, royalty_id='project-team', emissary_binding=emissary))))
         return self.cli('register', str(path))
 
+    def reader_binding_reads(self, task):
+        profile = task['metadata']['binding']['profile']
+        return [conductor.workspace(conductor.SOURCE_WORKSPACE),
+                       conductor.status(conductor.SOURCE, conductor.SOURCE_WORKSPACE),
+                       dict(conductor.session(conductor.SOURCE), model=profile['model'],
+                            effort=profile['effort'], fastMode=profile['fast_mode'])]
+
+    def receive_reader(self, task, report, report_id=conductor.MESSAGE):
+        source_read = self.reader_binding_reads(task)
+        envelope = dict(version=1, kind='monarchy.report', royalty_id='project-team', task_id='reader',
+                        attempt_id='1', report_id=report_id, sender_session_id=conductor.SOURCE,
+                        recipient_session_id=conductor.SESSION, report=report)
+        read = conductor.Runner([conductor.workspace(), conductor.status(), conductor.session(),
+                                 conductor.event(text=conductor.report_text(envelope)), *source_read])
+        with patch('monarchy.__main__.ConductorTransport', return_value=conductor.ConductorTransport(read)):
+            return self.cli('ingest', 'reader', 'native-event')
+
     def test_profile_selection_waits_for_worker_question_and_exact_answer_delivery(self):
         with self.legacy_transition() as pin:
             task = self.register_conductor_reader()
             path = self.root / 'answer.json'
-            profile = task['metadata']['binding']['profile']
-            source_read = [conductor.workspace(conductor.SOURCE_WORKSPACE),
-                           conductor.status(conductor.SOURCE, conductor.SOURCE_WORKSPACE),
-                           dict(conductor.session(conductor.SOURCE), model=profile['model'],
-                                effort=profile['effort'], fastMode=profile['fast_mode'])]
-            envelope = dict(version=1, kind='monarchy.report', royalty_id='project-team', task_id='reader',
-                            attempt_id='1', report_id=conductor.MESSAGE, sender_session_id=conductor.SOURCE,
-                            recipient_session_id=conductor.SESSION, report=dict(status='decision',
-                                summary='Decision needed', question='Continue with the revised scope?',
-                                evidence=[], next_action='Wait for answer'))
-            read = conductor.Runner([conductor.workspace(), conductor.status(), conductor.session(),
-                                     conductor.event(text=conductor.report_text(envelope)), *source_read])
-            with patch('monarchy.__main__.ConductorTransport', return_value=conductor.ConductorTransport(read)):
-                self.cli('ingest', 'reader', 'native-event')
+            source_read = self.reader_binding_reads(task)
+            self.receive_reader(task, dict(status='decision', summary='Decision needed',
+                question='Continue with the revised scope?', evidence=[], next_action='Wait for answer'))
             self.assertEqual(self.cli('tick', 'reader')['consumed'], 1)
             decision = self.records.list_decisions(task_id='reader')[0]['decision_id']
             for state in ('owner_decision', 'deliver_answer', 'deliver_prepared_operation'):
@@ -1082,14 +1187,14 @@ class IssueParentTests(unittest.TestCase):
             self.assertTrue(replay['processed_at'])
             self.assertEqual(self.cli('tick', 'reader')['consumed'], 0)
 
-            check_answers = supervision.has_outstanding_worker_answer
+            check_answers = supervision.has_outstanding_worker_work
 
             def check_during_pin(db):
                 competing_cli('ingest', 'reader', 'later-event')
                 return check_answers(db)
 
             with patch.object(conductor.ConductorTransport, 'accept_report') as read:
-                with patch.object(supervision, 'has_outstanding_worker_answer', side_effect=check_during_pin) as check:
+                with patch.object(supervision, 'has_outstanding_worker_work', side_effect=check_during_pin) as check:
                     self.cli(*pin)
                     check.assert_called_once()
                 with self.assertRaises(SystemExit):
@@ -1098,6 +1203,55 @@ class IssueParentTests(unittest.TestCase):
             events = self.records._connection.execute(
                 'SELECT event_id FROM events WHERE task_id=?', ('reader',)).fetchall()
             self.assertEqual([event['event_id'] for event in events], ['native-progress'])
+
+    def test_confirmed_read_only_dispatch_and_blocker_retain_original_route(self):
+        with self.legacy_transition() as pin:
+            task = self.register_conductor_reader()
+            op = self.cli('prepare-dispatch', 'reader')
+            request = op['request']
+            observed = conductor.event(text=request['text'], request_id=request['message_id'],
+                                       sender=None, destination=conductor.SOURCE)
+            send = conductor.Runner([*self.reader_binding_reads(task), {}, conductor.page([observed])])
+            with patch('monarchy.__main__.ConductorTransport', return_value=conductor.ConductorTransport(send)):
+                self.assertEqual(self.cli('deliver', op['operation_id'])['state'], 'confirmed')
+            self.assertEqual(self.cli('status', 'reader')['next_action'], 'continue_assignment')
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            self.receive_reader(task, dict(status='blocked', summary='Waiting for source', evidence=[],
+                                           next_action='Recover source'), report_id=conductor.SOURCE)
+            self.cli('tick', 'reader')
+            self.assertEqual(self.cli('status', 'reader')['next_action'], 'resolve_blocker')
+            with self.assertRaises(SystemExit):
+                self.cli(*pin)
+            self.settle_reader_and_select(task, pin)
+
+    def test_conductor_completion_settles_before_profile_selection(self):
+        with self.legacy_transition() as pin:
+            task = self.register_conductor_reader()
+            self.settle_reader_and_select(task, pin)
+
+    def settle_reader_and_select(self, task, pin):
+        receipt = dict(status='complete', source_revision=delivery.HEAD, summary='Inspection complete',
+                       evidence=[], next_action='Verify source')
+        self.receive_reader(task, receipt)
+        self.assertEqual(self.cli('tick', 'reader')['consumed'], 1)
+        self.assertEqual(self.cli('status', 'reader')['next_action'], 'verify_result')
+        with self.assertRaises(SystemExit):
+            self.cli(*pin)
+        proof = self.root / 'verification.json'
+        proof.write_text(json.dumps(dict(source_revision=delivery.HEAD, observed_revision=delivery.HEAD,
+                                         reviewer='independent', evidence={'checks': ['unit']})))
+        self.cli('verify', 'reader', str(proof))
+        with self.assertRaises(SystemExit):
+            self.cli('verify', 'reader', str(proof))
+        self.receive_reader(task, receipt)
+        self.assertEqual(self.cli('tick', 'reader')['consumed'], 0)
+        self.assertTrue(self.cli('status', 'reader')['complete'])
+        kinds = [o['payload']['kind'] for o in self.records.list_outcomes(task_id='reader')]
+        self.assertEqual(kinds.count('completed'), 1)
+        self.assertEqual(kinds.count('verified'), 1)
+        self.cli(*pin)
+        self.assertEqual(self.prefs.installation_profile()['id'], 't3')
 
     def test_closed_cycle_archives_release_switch_but_pending_reports_hold(self):
         with self.legacy_transition() as pin:

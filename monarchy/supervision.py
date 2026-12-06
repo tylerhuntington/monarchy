@@ -19,23 +19,21 @@ def answer_operation_id(decision_id, revision):
     return identity('answer-operation', decision_id + ':' + str(revision))
 
 
-def has_outstanding_worker_answer(db):
-    """Check native worker decisions under the installation pin's write lock."""
-    decisions = db.execute("""
-        SELECT d.decision_id, d.revision, d.task_id, d.state
-        FROM decisions d JOIN tasks t ON t.task_id=d.task_id
-        WHERE d.state IN ('pending','answered') AND json_type(t.metadata,'$.binding')='object'
-    """)
-    for decision in decisions:
-        if decision['state'] == 'pending':
+def has_outstanding_worker_work(records):
+    """Evaluate the original route under the installation pin's write lock."""
+    db = records._connection
+    royalty = Royalty(records)
+    tasks = db.execute("""SELECT task_id, generation, json_extract(metadata,'$.execution_mode') AS mode
+        FROM tasks WHERE json_type(metadata,'$.binding')='object'""")
+    for task in tasks:
+        action = royalty.status(task['task_id'])['next_action']
+        if action not in {'report_result', 'continue_assignment'}:
             return True
-        operation = answer_operation_id(decision['decision_id'], decision['revision'])
-        if not db.execute("""
-            SELECT 1 FROM operations WHERE operation_id=? AND task_id=? AND kind='send_message'
-                AND state='confirmed' AND json_extract(request,'$.decision_id')=?
-                AND json_extract(request,'$.decision_revision')=?
-        """, (operation, decision['task_id'], decision['decision_id'], decision['revision'])).fetchone():
-            return True
+        if action == 'continue_assignment' and task['mode'] == 'read-only':
+            key = task['task_id'] + ':' + str(task['generation'])
+            if db.execute("SELECT 1 FROM operations WHERE operation_id=? AND state='confirmed'",
+                          (identity('dispatch-operation', key),)).fetchone():
+                return True
     return False
 
 
@@ -172,9 +170,11 @@ class Royalty:
                     continue
             active.append(operation)
         states = {o['state'] for o in active}
-        confirmed = {o['operation_id'] for o in operations if o['state'] == 'confirmed'}
+        confirmed = {(o['operation_id'], o['request'].get('decision_id'), o['request'].get('decision_revision'))
+                     for o in operations if o['state'] == 'confirmed' and o['kind'] == 'send_message'}
         undelivered = [d for d in decisions if d['state'] == 'answered' and
-                       answer_operation_id(d['decision_id'], d['revision']) not in confirmed]
+                       (answer_operation_id(d['decision_id'], d['revision']), d['decision_id'],
+                        d['revision']) not in confirmed]
         complete = False
         if any(d['state'] == 'pending' for d in decisions):
             next_action, owner = 'owner_decision', 'queen'
