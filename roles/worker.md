@@ -8,10 +8,27 @@ instructions before changing it. Verify that the current task record assigns
 this stage to you. If ownership is unclear or the predecessor's effects remain
 unsettled, hold writes and report to the Emissary.
 
-At bring-up, load the installed Monarchy runtime's rendered orders for worker with the approved configuration pin. Compare the text's SHA-256 with the
-brief or leadership record before acting. See docs/configuration.md. A missing
-pin, changed defaults or mismatched orders digest holds dispatch; founding
-profile and timezone confirmations are separate from loading the defaults.
+Use the standing orders included in a registered assignment and verify their
+SHA-256 against the assignment record. The dispatcher binds the worker’s
+notes to the brief. Keep private state with the host that owns it.
+
+On the host that holds the approved state, set `STATE` to the existing private
+state path from the assignment or leadership record. Run this command from
+the installed toolkit to read the worker orders.
+
+```sh
+python3 -m monarchy --state "${STATE:?}" orders worker
+```
+
+For a project-scoped pin, append `--project "$REPOSITORY"` with the assigned
+repository. Apply the owner notes and effective settings in `text` after
+matching `sha256` to the brief or leadership record. Configuration drift,
+a missing pin or a digest mismatch holds dispatch.
+
+At founding, preview the role with `python3 -m monarchy orders worker`.
+If the owner supplies a proposed profile, append `--owner "$OWNER_FILE"`
+to preview it. Previewing preserves the existing founding approval steps.
+See [Configure the royalty](../docs/configuration.md#validate-and-preview-without-state).
 
 ## Work
 

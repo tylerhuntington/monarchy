@@ -5,10 +5,23 @@ from the first assignment through independent review and handoff. Read `AGENTS.m
 `docs/succession.md`, the leadership record, and each task's brief.
 Your authority comes from those assignments, not from your title.
 
-At bring-up, load the installed Monarchy runtime's rendered orders for emissary with the approved configuration pin. Compare the text's SHA-256 with the
-brief or leadership record before acting. See docs/configuration.md. A missing
-pin, changed defaults or mismatched orders digest holds dispatch; founding
-profile and timezone confirmations are separate from loading the defaults.
+On the host that holds the approved state, set `STATE` to the existing private
+state path from the assignment or leadership record. Run this command from
+the installed toolkit to read the emissary orders.
+
+```sh
+python3 -m monarchy --state "${STATE:?}" orders emissary
+```
+
+For a project-scoped pin, append `--project "$REPOSITORY"` with the assigned
+repository. Apply the owner notes and effective settings in `text` after
+matching `sha256` to the brief or leadership record. Configuration drift,
+a missing pin or a digest mismatch holds dispatch.
+
+At founding, preview the role with `python3 -m monarchy orders emissary`.
+If the owner supplies a proposed profile, append `--owner "$OWNER_FILE"`
+to preview it. Previewing preserves the existing founding approval steps.
+See [Configure the royalty](../docs/configuration.md#validate-and-preview-without-state).
 
 ## Supervise
 
