@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
-from .config import ConfigError, KEYS, canonical_key, defaults_digest, load, resolve, widening
+from .config import ConfigError, KEYS, PREFERENCES_PATH, canonical_key, defaults_digest, load, policy_values, resolve, widening
 from .orders import render
 from .conductor import MAX_TEXT_BYTES
 from .records import Conflict, RecordError, owner_answered, system_task_ids
@@ -33,12 +33,16 @@ def read_source(root, commit, path, layer):
     """Read bounded regular blobs by full commit, never mutable checkout bytes."""
     if layer not in {'owner', 'project'} or not isinstance(commit, str) or not REVISION.fullmatch(commit):
         raise ConfigError('source requires a full commit')
+    if _git(root, 'cat-file', '-t', commit).strip() != b'commit':
+        raise ConfigError('source requires a commit object')
+    if layer == 'owner' and path is None:
+        # Discover only at the selected commit. An invalid native file must hold.
+        native_entry = _git(root, 'ls-tree', commit, '--', PREFERENCES_PATH)
+        path = PREFERENCES_PATH if native_entry else 'owner.json'
     if (not isinstance(path, str) or len(path) > 512 or not path
             or PurePosixPath(path).is_absolute() or any(p in {'..', '.'} for p in path.split('/'))
             or any(c in path for c in '\x00\n\r\\:')):
         raise ConfigError('invalid source path')
-    if _git(root, 'cat-file', '-t', commit).strip() != b'commit':
-        raise ConfigError('source requires a commit object')
     if layer == 'project':
         ref = _git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD').decode().strip()
         if not ref.startswith('refs/remotes/origin/') or ref == 'refs/remotes/origin/HEAD':
@@ -52,7 +56,7 @@ def read_source(root, commit, path, layer):
     if not 0 < size <= 65536:
         raise ConfigError('source exceeds file bound')
     raw = _git(root, 'cat-file', 'blob', blob)
-    values = load(raw, layer)
+    values = load(raw, layer, native=layer == 'owner' and path == PREFERENCES_PATH)
     repository = ''
     if layer == 'project':
         from .conductor import _native_repo
@@ -153,7 +157,7 @@ class Preferences:
         except RecordError:
             prior = None
         current = self.records.latest_pin() if self.records.has_pins() else None
-        signatures = {'owner': owner, 'project': project, 'defaults_digest': defaults_digest(),
+        signatures = {'owner': owner, 'project': project, 'defaults_digest': defaults_digest(config),
                       'orders': {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}}
         owner_change = current is not None and current['payload']['owner'] != owner
         if not owner_change:
@@ -206,7 +210,7 @@ class Preferences:
         config = self._candidate(owner, project)
         repository = config['project.repository']['value'] or ''
         payload = {'owner': owner, 'project': project, 'monarchy_revision': monarchy_revision,
-                   'defaults_digest': defaults_digest(), 'effective_digest': digest(config),
+                   'defaults_digest': defaults_digest(config), 'effective_digest': digest(config),
                    'orders': {role: render(role, config)['sha256'] for role in ('queen', 'secretary', 'worker')},
                    'owner_message': owner_message}
         def approve():
@@ -220,22 +224,22 @@ class Preferences:
                     raise Conflict('configuration change needs an answered owner box')
         return self.records.put_pin(digest(payload), repository, payload, approve=approve)
 
-    def show(self, project=''):
+    def show(self, project='', *, explanation=None):
         pin = self.records.latest_pin(project)
         payload = pin['payload']
         config = self._candidate(payload['owner'], payload['project'])
         drift = []
-        if payload['defaults_digest'] != defaults_digest(): drift.append('defaults')
+        if payload['defaults_digest'] != defaults_digest(config): drift.append('defaults')
         if payload['effective_digest'] != digest(config): drift.append('effective-config')
         if payload['orders'] != {r: render(r, config)['sha256'] for r in ('queen', 'secretary', 'worker')}:
             drift.append('standing-orders')
         if self.records.latest_pin()['payload']['owner']['sha256'] != payload['owner']['sha256']:
             drift.append('owner-profile')
         self._approved(config)
-        overrides = self.records.config_overrides(project)
+        overrides = self.records.config_overrides(project, explanation=explanation)
         config = resolve(owner=_source(payload['owner'], 'owner'),
                          project=_source(payload['project'], 'project') if payload['project'] else {},
-                         overrides=overrides)
+                         overrides=overrides, explanation=explanation)
         self._models(config)
         bounded_orders(config)
         return {'pin_id': pin['pin_id'], 'config': config, 'drift': drift, 'held': bool(drift),
@@ -283,6 +287,8 @@ class Preferences:
         view = self.require_current(result['repository'])
         meta = result['metadata']
         role = meta.get('profile_role', 'worker')
+        if role == 'emissary':
+            role = 'secretary'  # Stable identity in founding answers, pins and admission.
         if role not in {'queen', 'secretary', 'worker'}:
             raise ConfigError('invalid profile role')
         profile = view['config']['profiles.' + role]['value']
@@ -303,6 +309,11 @@ class Preferences:
         # text. Project facts are separately encoded as bounded data by render().
         meta['standing_orders'] = orders['text']
         return result
+
+
+def read_policy(records, repository):
+    """Read only this project's current, approved policy. Propagate holds and missing pins."""
+    return policy_values(Preferences(records).require_current(repository)['config'])
 
 
 def admission_check(records, task):

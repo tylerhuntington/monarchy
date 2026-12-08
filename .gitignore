@@ -1,4 +1,5 @@
-.monarchy/
+**/.monarchy/*
+!/.monarchy/preferences.schema.json
 .context/
 .env
 .env.*
