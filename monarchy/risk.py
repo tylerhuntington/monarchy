@@ -4,6 +4,7 @@ LAYERS = ('owner', 'project', 'overrides')
 PRESET = 'policy.preset'
 RELAXATIONS = 'policy.relaxations'
 LOCKS = 'policy.locks'
+RUN_LIMIT = 'policy.spending.synthetic_run'
 
 
 def _setting(default, kind, merge, **bounds):
@@ -51,6 +52,10 @@ SETTINGS = {
     'policy.delegation.autonomy': _rank('within-grant', 'prepare-only', 'observe-only', default='prepare-only'),
 }
 
+# Presets and pins that predate this opt-in key retain their original material.
+PRESET_KEYS = tuple(SETTINGS)
+SETTINGS[RUN_LIMIT] = _setting(None, 'run-limit', 'run-limit', nullable=True, maximum=1000000)
+
 PRESETS = {
     'standard': {},
     'cautious': {
@@ -79,7 +84,7 @@ def expanded(layer):
     """Within a single layer an explicit key replaces that preset's suggestion."""
     values = {}
     if PRESET in layer:
-        values = {k: spec['default'] for k, spec in SETTINGS.items()}
+        values = {k: SETTINGS[k]['default'] for k in PRESET_KEYS}
         values.update(PRESETS[layer[PRESET]])
     values.update((k, v) for k, v in layer.items() if k in SETTINGS)
     return values
@@ -88,6 +93,12 @@ def expanded(layer):
 def restrict(key, current, candidate):
     """Meet two validated requirements. Incomparable target names retain the established binding."""
     spec = SETTINGS[key]
+    if key == RUN_LIMIT:
+        if current is None or candidate is None:
+            return None
+        if (current['approver'], current['seat']) != (candidate['approver'], candidate['seat']):
+            return None
+        return min((current, candidate), key=lambda rule: rule['ceiling_usd_cents'])
     if spec['merge'] == 'rank':
         return max((current, candidate), key=spec['choices'].index)
     if spec['merge'] == 'min':

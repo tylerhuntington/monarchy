@@ -229,6 +229,12 @@ def _validate_value(key, value):
     valid = False
     if kind == 'integer':
         valid = type(value) is int and spec['minimum'] <= value <= spec['maximum']
+    elif kind == 'run-limit':
+        valid = (type(value) is dict and set(value) == {'ceiling_usd_cents', 'approver', 'seat'}
+                 and type(value['ceiling_usd_cents']) is int
+                 and 0 <= value['ceiling_usd_cents'] <= spec['maximum']
+                 and all(type(value[k]) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', value[k])
+                         for k in ('approver', 'seat')))
     elif kind == 'boolean':
         valid = type(value) is bool and value in spec['choices']
     elif kind == 'identifier':
@@ -443,8 +449,13 @@ def _resolve_risk(checked, explanation):
         return {}
     repository = checked['project'].get('project.repository')
     allowed = checked['owner'].get(risk.RELAXATIONS, [])
-    result = {k: {'value': _validate_value(k, spec['default']), 'layers': ['defaults'], 'why': {}}
-              for k, spec in risk.SETTINGS.items()}
+    keys = list(risk.PRESET_KEYS)
+    if (any(risk.RUN_LIMIT in source for source in checked.values())
+            or risk.RUN_LIMIT in checked['owner'].get(risk.LOCKS, [])
+            or any(change['key'] == risk.RUN_LIMIT for change in allowed)):
+        keys.append(risk.RUN_LIMIT)
+    result = {k: {'value': _validate_value(k, risk.SETTINGS[k]['default']), 'layers': ['defaults'], 'why': {}}
+              for k in keys}
     for layer in risk.LAYERS:
         source = checked[layer]
         for key, proposed in risk.expanded(source).items():
@@ -483,9 +494,9 @@ def policy_values(config):
     """Copy the effective values from resolve() or a current pin. Empty means unconfigured."""
     if not any(key in config for key in risk.SETTINGS):
         return {}
-    if not risk.SETTINGS.keys() <= config.keys():
+    if not set(risk.PRESET_KEYS) <= config.keys():
         raise ConfigError('incomplete resolved policy')
-    return {key: _validate_value(key, config[key]['value']) for key in risk.SETTINGS}
+    return {key: _validate_value(key, config[key]['value']) for key in risk.SETTINGS if key in config}
 
 
 def resolve(project=None, owner=None, overrides=None, *, explanation=None):
@@ -534,7 +545,11 @@ def defaults_digest(config=None):
     material = {'keys': {k: v for k, v in KEYS.items() if k not in risk.SETTINGS and k not in risk.INPUTS},
                 'invariants': INVARIANTS}
     if config is not None and any(key in config for key in risk.SETTINGS):
-        material.update(keys=KEYS, presets=risk.PRESETS)
+        keys = KEYS
+        if risk.RUN_LIMIT not in config:
+            keys = {k: v for k, v in KEYS.items() if k != risk.RUN_LIMIT}
+            keys[risk.LOCKS] = dict(keys[risk.LOCKS], choices=risk.PRESET_KEYS)
+        material.update(keys=keys, presets=risk.PRESETS)
     data = json.dumps(material, sort_keys=True,
                       separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
@@ -550,6 +565,8 @@ def widening(before, after, layer='project'):
     previous, candidate = _validate(before, layer), _validate(after, layer)
     changes = []
     old_policy, new_policy = risk.expanded(previous), risk.expanded(candidate)
+    if risk.RUN_LIMIT not in old_policy and new_policy.get(risk.RUN_LIMIT) is not None:
+        changes.append(risk.RUN_LIMIT)
     for key, old in old_policy.items():
         # A removed contributor may have constrained a more permissive owner profile.
         if key not in new_policy or risk.restrict(key, old, new_policy[key]) != new_policy[key]:

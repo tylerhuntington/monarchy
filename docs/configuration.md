@@ -113,6 +113,7 @@ chooses the baseline within toolkit bounds. Each project or session can then tig
 | `policy.merge.approval`, `policy.merge.required_evidence` | Human approval requirement and additional evidence for the candidate. Project-required checks continue to apply. |
 | `policy.outside_contact.mode` | Block contact or require explicit owner approval. |
 | `policy.spending.cap_usd_cents` | Maximum cumulative spend per task in integer US cents, conditional on separate spending authority. |
+| `policy.spending.synthetic_run` | Optional inclusive lifetime forecast ceiling for one identified synthetic run or test environment, with a human decision route. |
 | `policy.visual.required_evidence` | Additional evidence for a visual change. |
 | `policy.operations.decision_cadence` | Require an operator decision per batch, checkpoint or action. |
 | `policy.routing.allowed_routes`, `policy.placement.allowed_locations`, `policy.identity.allowed_principals` | Private identifiers for permitted routes, execution locations and authenticated people. |
@@ -192,6 +193,59 @@ individual portable case from the checkout with the following command.
 ```sh
 PYTHONPATH=tests python3 -m unittest -v test_risk_witness.WitnessTests.test_wrong_target
 ```
+
+### Offline synthetic spending forecasts
+
+The optional `policy.spending.synthetic_run` setting in the private version 1
+profile takes an object such as
+`{"ceiling_usd_cents":2713,"approver":"opal-reader","seat":"ochre-desk"}`.
+Omission at the owner baseline or an explicit null disables the exception.
+A downstream layer can inherit the rule, disable it, or lower its ceiling with
+the same human and seat. A conflicting route disables the rule. Enabling,
+redirecting or raising it requires the existing exact scoped owner relaxation.
+Presets leave this optional rule alone.
+
+A trusted local adapter imports `bind_activity` and `SpendingRun` from
+`monarchy.spending`. It binds the inventory's canonical activity ID and native
+task once. For a provisioned environment, that ID is the resource identity
+across all its jobs and requests. The adapter verifies the inventory, identity,
+data classification, tester privileges and automatic expiry outside this module.
+It supplies the complete initial lifetime forecast as a mapping of stable cost
+items to cents. Each observation is immutable. Use the same journal and ID
+after a restart. Route each request to the handle selected by that trusted
+context. Bind ordinary and unknown activity to its task for general accounting.
+
+```python
+run = bind_activity(records, "mosaic-fixture", "mosaic-task", kind="environment",
+                    synthetic_data=True, tester_role="non-admin-tester",
+                    automatic_expiry_verified=True, lifetime_estimates={"rental": 2700})
+decision = run.estimate("sample-estimate", "materials", 14)
+accounting = run.actual("sample-invoice", "materials", 19)
+```
+
+`estimate` reads the current project pin and effective overrides under the same
+transaction as the observation. Held or missing policy blocks a forecast decision.
+For each stable item, send its entire expected lifetime cost on revision,
+including incurred costs. Give every additional line its own stable item ID. The journal retains the
+highest forecast for each item. The expected total sums the greater of that
+forecast and accumulated actuals for each item. A downward revision therefore
+cannot release capacity. Record each incurred amount with `actual`, including
+overruns and observations made during a policy hold.
+
+A qualifying total at or below the ceiling returns `within-run-ceiling`. Above
+it, `human-decision-required` identifies the configured approver and seat. A
+synthetic test without an initial lifetime forecast returns
+`whole-run-forecast-required` while the exception is enabled. Other activity
+uses the general per-task cap across all activity recorded for the task in
+this journal, including synthetic runs. An eligible forecast compares only its
+own run total to the configured ceiling. Both results describe local forecasts. Any human
+answer, spending authority and payment remain outside this adapter.
+
+Receipt IDs identify unique observations across the journal. A matching replay
+returns current totals. A changed amount, item, kind or activity for the same
+receipt raises a conflict. Run the durable fixture with
+`PYTHONPATH=. python3 tests/spending_witness.py` to print JSON Lines from an
+invented pin, two database opens and the offline adapter.
 
 ## Found and pin
 
