@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from monarchy.config import ConfigError, defaults_digest, load, policy_values, resolve
+from monarchy.config import ConfigError, Explanation, defaults_digest, load, policy_values, resolve
 from monarchy.orders import render
 from monarchy.preferences import digest
 from monarchy.records import RoyaltyRecords
@@ -69,6 +69,20 @@ class RiskTests(unittest.TestCase):
             resolve(owner={**owner, 'policy.locks': [TTL]})
         locked = resolve(owner={TTL: 41, 'policy.locks': [TTL]}, overrides={TTL: 99})
         self.assertEqual(locked[TTL]['value'], 41)
+
+    def test_explain_intersection_and_authorized_replacement(self):
+        routes = 'policy.routing.allowed_routes'
+        project = {'project.repository': REPO, routes: ['b', 'c']}
+        change = {'layer': 'overrides', 'repository': REPO, 'key': routes, 'from': ['b'], 'to': ['c', 'd']}
+        owner = {routes: ['a', 'b'], 'policy.relaxations': [change]}
+        for settings, value, layers in [(None, ['b'], ['owner', 'project']),
+                                       ([], [], ['overrides']),
+                                       (['c', 'd'], ['c', 'd'], ['overrides'])]:
+            trace = Explanation(routes)
+            config = resolve(owner=owner, project=project, overrides={routes: settings}, explanation=trace)
+            row = trace.row(config[routes])
+            self.assertEqual(row['value'], value)
+            self.assertEqual(row['effective_sources'], [{'layer': layer, 'kind': 'explicit'} for layer in layers])
 
     def test_all_layers_validate_even_ineffective_values(self):
         for key, value in [(TTL, True), (CAP, -1), (TARGET, 'bad/target'),
@@ -160,5 +174,6 @@ class RiskTests(unittest.TestCase):
             self.assertEqual(row['value'], 39)
             self.assertEqual(row['layers'], ['defaults', 'owner', 'project', 'overrides'])
             self.assertIn('restriction retained', row['why']['overrides'])
+            self.assertEqual(row['effective_sources'], [{'layer': 'project', 'kind': 'explicit'}])
             owner.write_text(json.dumps({'version': 1, 'settings': {TTL: 0}}))
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)

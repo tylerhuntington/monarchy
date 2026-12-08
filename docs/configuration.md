@@ -72,7 +72,7 @@ python3 -m monarchy orders worker
 ```
 
 These commands do not create a database, start an agent or install a hook. Preview
-output includes values, contributing layers and `_why` provenance. Keep output
+output includes values, layer names and supplied `_why` reasons. Keep output
 private when it contains owner data. Preview is not an approved configuration.
 
 ## Draft risk preferences
@@ -158,6 +158,25 @@ python3 -m monarchy config explain policy.production.validity_minutes --owner ex
 python3 -m monarchy config explain policy.merge.required_evidence --owner OWNER --project PROJECT --overrides SESSION
 python3 -m monarchy --state PRIVATE_DB config explain policy.production.approver_seats --project example/greenhouse
 ```
+
+`config explain KEY` adds `effective_sources` to the selected row. Each source
+names a layer and a kind (`default`, `explicit` or `preset`). Preset sources also
+name the preset. An unconfigured optional key has no effective sources.
+For a minimum, `layers` lists the evaluated layers. A looser or equal proposal
+leaves the earlier effective source in place. Replacement, including an exact
+owner exception, starts attribution at the replacing layer. For unions, a source
+is credited when it adds members. For intersections, a narrower allowlist that
+alone supplies the result takes credit. If two lists narrow each other, the
+explanation includes both narrowing steps. A null or equally restrictive
+allowlist leaves attribution in place.
+
+A file's explicit setting replaces its preset suggestion within that file.
+Recorded overrides instead accumulate restrictions across applicable journal
+entries in sequence. For instance, a recorded cautious preset followed by an
+explicit 60-minute window retains 20 minutes and credits the cautious preset.
+The override reason lists the kinds of proposals considered in that layer.
+Pin validation, standing orders and the configuration digest use the existing
+`config show` representation.
 
 A private consumer can import `monarchy.preferences.read_policy(records, repository)`
 to read a detached dictionary from the current pin and effective scoped overrides.

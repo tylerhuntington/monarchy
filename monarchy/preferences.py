@@ -224,7 +224,7 @@ class Preferences:
                     raise Conflict('configuration change needs an answered owner box')
         return self.records.put_pin(digest(payload), repository, payload, approve=approve)
 
-    def show(self, project=''):
+    def show(self, project='', *, explanation=None):
         pin = self.records.latest_pin(project)
         payload = pin['payload']
         config = self._candidate(payload['owner'], payload['project'])
@@ -236,10 +236,10 @@ class Preferences:
         if self.records.latest_pin()['payload']['owner']['sha256'] != payload['owner']['sha256']:
             drift.append('owner-profile')
         self._approved(config)
-        overrides = self.records.config_overrides(project)
+        overrides = self.records.config_overrides(project, explanation=explanation)
         config = resolve(owner=_source(payload['owner'], 'owner'),
                          project=_source(payload['project'], 'project') if payload['project'] else {},
-                         overrides=overrides)
+                         overrides=overrides, explanation=explanation)
         self._models(config)
         bounded_orders(config)
         return {'pin_id': pin['pin_id'], 'config': config, 'drift': drift, 'held': bool(drift),

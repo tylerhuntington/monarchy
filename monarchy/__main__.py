@@ -8,7 +8,7 @@ from . import risk
 from .records import RoyaltyRecords, RecordError, _payload
 from .conductor import ConductorTransport, TransportError, _json
 from .supervision import Royalty
-from .config import ConfigError, canonical_key, load, load_file, resolve
+from .config import ConfigError, Explanation, canonical_key, load, load_file, resolve
 from .preferences import Preferences, read_source, _git
 from .orders import render, OrdersError
 from .conversation import Conversation
@@ -196,11 +196,12 @@ def parser():
     return p
 
 
-def preview(args):
+def preview(args, explanation=None):
     owner = load_file(Path(args.owner), 'owner') if args.owner else None
     project = load_file(Path(args.project), 'project') if args.project else None
     overrides = load_file(Path(args.overrides), 'overrides') if args.overrides else None
-    return {'config': resolve(owner=owner, project=project, overrides=overrides), 'preview': True, 'held': False}
+    config = resolve(owner=owner, project=project, overrides=overrides, explanation=explanation)
+    return {'config': config, 'preview': True, 'held': False}
 
 
 def sources(args):
@@ -247,11 +248,13 @@ def main(argv=None):
         if is_view:
             if args.state and args.overrides:
                 raise ConfigError('file overrides require preview mode')
+            explanation = (Explanation(canonical_key(args.key))
+                           if args.command == 'config' and args.config_action == 'explain' else None)
             if args.owner or not args.state:
-                view = preview(args)
+                view = preview(args, explanation)
             else:
                 with RoyaltyRecords(args.state) as records:
-                    view = Preferences(records).show(args.project or '')
+                    view = Preferences(records).show(args.project or '', explanation=explanation)
                 # Show effective values and provenance, not unrelated raw private files.
                 view.pop('sources', None)
             if args.command == 'orders':
@@ -266,7 +269,11 @@ def main(argv=None):
                         view['configured'] = False
                         view['config'][args.key] = {'value': None, 'layers': ['defaults'],
                                                    'why': {'defaults': 'Optional policy setting is unconfigured.'}}
-                    view['config'] = {args.key: view['config'][args.key]}
+                    row = view['config'][args.key]
+                    if explanation is not None:
+                        row = (dict(row, effective_sources=[]) if view.get('configured') is False
+                               else explanation.row(row))
+                    view['config'] = {args.key: row}
                 output(view)
             return
         if not args.state:

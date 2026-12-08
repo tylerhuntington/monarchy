@@ -385,7 +385,60 @@ def load_file(path, layer, *, native=False):
     return load(raw, layer, native=native or (layer == 'owner' and path.match(PREFERENCES_PATH)))
 
 
-def _resolve_risk(checked):
+class Explanation:
+    """Trace one requested key alongside resolution, outside signed configuration."""
+    def __init__(self, key):
+        self.key = key
+        self.override_inputs = []
+        self.sources = [{'layer': 'defaults', 'kind': 'default'}]
+        self.override_reason = None
+
+    def merge(self, layer, current, proposed, effective, *, replace=False, preset=None):
+        source = ({'layer': layer, 'kind': 'preset', 'preset': preset} if preset else
+                  {'layer': layer, 'kind': 'explicit'})
+        if replace:
+            self.sources = [source]
+        elif effective != current:
+            rule = KEYS[self.key]['merge']
+            # Union keeps the original suppliers of existing members. A narrower
+            # allowlist can stand alone when it supplied the entire intersection.
+            joint = ((rule == 'union' and bool(current)) or
+                     (rule == 'intersection' and set(effective) != set(proposed)))
+            if joint:
+                if source not in self.sources:
+                    self.sources.append(source)
+            else:
+                self.sources = [source]
+
+    def risk_layer(self, layer, current, proposed, effective, replace, preset, suffix):
+        if layer != 'overrides' or not self.override_inputs:
+            self.merge(layer, current, proposed, effective, replace=replace, preset=preset)
+            return
+        # Authorization applies once to the folded proposal. Replay its original
+        # inputs only to attribute that result, including mixed set contributions.
+        kinds = []
+        for value, preset in self.override_inputs:
+            origin = 'preset ' + preset if preset else 'explicit setting'
+            if origin not in kinds:
+                kinds.append(origin)
+            merged = value if replace else risk.restrict(self.key, current, value)
+            self.merge(layer, current, value, merged, replace=replace, preset=preset)
+            current, replace = merged, False
+        summary = kinds[0] if len(kinds) == 1 else 'Recorded proposals included ' + ' and '.join(kinds)
+        self.override_reason = summary + suffix
+
+    def row(self, entry):
+        sources = self.sources
+        if len(entry['layers']) == 1:
+            layer = entry['layers'][0]
+            sources = [{'layer': layer, 'kind': 'default' if layer == 'defaults' else 'explicit'}]
+        result = dict(entry, effective_sources=sources)
+        if self.override_reason:
+            result['why'] = dict(entry['why'], overrides=self.override_reason)
+        return result
+
+
+def _resolve_risk(checked, explanation):
     if not any(key in risk.SETTINGS or key in risk.INPUTS for layer in checked.values() for key in layer):
         return {}
     repository = checked['project'].get('project.repository')
@@ -407,12 +460,18 @@ def _resolve_risk(checked):
             entry['value'] = _validate_value(key, effective)
             entry['layers'].append(layer)
             origin = 'explicit setting' if key in source else 'preset ' + source[risk.PRESET]
+            suffix = ''
             if authorized:
-                origin += ' (owner exception)'
+                suffix = ' (owner exception)'
             elif effective != proposed:
-                origin += ' (restriction retained)'
-            explanation = source.get('_why', {}).get(key if key in source else risk.PRESET)
-            entry['why'][layer] = origin + ('. ' + explanation if explanation else '')
+                suffix = ' (restriction retained)'
+            origin += suffix
+            reason = source.get('_why', {}).get(key if key in source else risk.PRESET)
+            entry['why'][layer] = origin + ('. ' + reason if reason else '')
+            if explanation is not None and key == explanation.key:
+                preset = None if key in source else source[risk.PRESET]
+                explanation.risk_layer(layer, current, proposed, effective, layer == 'owner' or authorized,
+                                       preset, suffix)
         for key in risk.INPUTS:
             if key in source:
                 result[key] = {'value': copy.deepcopy(source[key]), 'layers': [layer],
@@ -429,17 +488,17 @@ def policy_values(config):
     return {key: _validate_value(key, config[key]['value']) for key in risk.SETTINGS}
 
 
-def resolve(project=None, owner=None, overrides=None):
+def resolve(project=None, owner=None, overrides=None, *, explanation=None):
     """Resolve one project's preferences without competing replace homes.
 
-    layers lists the effective home for replace, or every contributor for min
+    layers lists the effective home for replace, or every evaluated layer for min
     and union. why preserves each supplied explanation with its layer identity.
     Nothing in this result authenticates the caller or activates a grant.
     """
     inputs = {'project': project, 'owner': owner, 'overrides': overrides}
     checked = {layer: _validate({} if value is None else value, layer)
                for layer, value in inputs.items()}
-    result = _resolve_risk(checked)
+    result = _resolve_risk(checked, explanation)
     for key, spec in KEYS.items():
         if key in risk.SETTINGS or key in risk.INPUTS:
             continue
@@ -449,6 +508,7 @@ def resolve(project=None, owner=None, overrides=None):
             if key not in source:
                 continue
             value = source[key]
+            current = entry['value']
             if spec['merge'] == 'replace':
                 entry['value'] = copy.deepcopy(value)
                 entry['layers'] = [layer]
@@ -460,6 +520,8 @@ def resolve(project=None, owner=None, overrides=None):
                 entry['layers'].append(layer)
             else:
                 _fail(key, 'unsupported schema merge rule')
+            if explanation is not None and key == explanation.key and spec['merge'] != 'replace':
+                explanation.merge(layer, current, value, entry['value'])
             if key in source.get('_why', {}):
                 entry['why'][layer] = source['_why'][key]
         result[key] = entry

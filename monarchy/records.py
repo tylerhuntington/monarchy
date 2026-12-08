@@ -500,9 +500,9 @@ class RoyaltyRecords:
                 (project, setting, encoded, owner_message, _now()))
             validate()  # Roll back the new history row if its folded state is unusable.
 
-    def config_overrides(self, project=''):
+    def config_overrides(self, project='', *, explanation=None):
         from .controls import fold_overrides
-        return fold_overrides(self, project)['config']
+        return fold_overrides(self, project, explanation=explanation)['config']
 
     def model_overrides(self):
         """Approved model receipts remain distinct from config-file input."""

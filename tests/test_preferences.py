@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -160,6 +161,60 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(config['backlog.builder_cap']['value'],2)
         self.assertEqual(config['archive.protected_workspaces']['value'],['scratch-a','scratch-b'])
 
+    def test_pinned_explain_replays_preset_and_explicit_history(self):
+        project = 'example/project'
+        ttl = 'policy.production.validity_minutes'
+        visual = 'policy.visual.required_evidence'
+        preset = {'layer': 'overrides', 'kind': 'preset', 'preset': 'cautious'}
+        explicit = {'layer': 'overrides', 'kind': 'explicit'}
+        self.pin()
+
+        def explain(key, *files):
+            args = [sys.executable, '-m', 'monarchy']
+            if not files:
+                args.extend(['--state', str(self.db)])
+            args.extend(['config', 'explain', key])
+            args.extend(files or ('--project', project))
+            view = json.loads(subprocess.check_output(args))
+            self.assertFalse(view['held'])
+            if not files:
+                self.assertEqual(view['effective_digest'], self.prefs.show(project)['effective_digest'])
+            return view['config'][key]
+
+        self.prefs.override('policy.preset', 'cautious', owner_message='sample-preset', project=project)
+        preview = self.root / 'session.json'
+        preview.write_text('{"policy.preset":"cautious"}')
+        row = explain(ttl)
+        self.assertEqual(row, explain(ttl, '--overrides', str(preview)))
+        self.assertEqual(row['why']['overrides'], 'preset cautious')
+        self.assertEqual(row['effective_sources'], [preset])
+        for proposal, value, source in [(60, 20, preset), (20, 20, preset), (11, 11, explicit)]:
+            self.prefs.override(ttl, proposal, owner_message='sample-' + str(proposal), project=project)
+            row = explain(ttl)
+            self.assertEqual((row['value'], row['effective_sources']), (value, [source]))
+        self.prefs.override(visual, ['annotated-before-after'], owner_message='sample-evidence', project=project)
+        row = explain(visual)
+        self.assertEqual(row['value'], ['screenshot', 'walkthrough', 'annotated-before-after'])
+        self.assertEqual(row['effective_sources'], [{'layer': 'defaults', 'kind': 'default'}, preset, explicit])
+
+    def test_pinned_explain_minimum_in_both_directions(self):
+        key = 'backlog.builder_cap'
+        project = 'example/project'
+        (self.repo / 'project.json').write_text(json.dumps({'project.repository': project, key: 4}))
+        self.git('commit', '-am', 'Project limit')
+        head = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', head)
+        self.project = read_source(self.repo, head, 'project.json', 'project')
+        self.pin()
+        for proposal, value, layer in [(6, 4, 'project'), (4, 4, 'project'), (2, 2, 'overrides')]:
+            self.prefs.override(key, proposal, owner_message='sample-' + str(proposal), project=project)
+            result = subprocess.check_output([sys.executable, '-m', 'monarchy', '--state', str(self.db),
+                                              'config', 'explain', key, '--project', project])
+            row = json.loads(result)['config'][key]
+            self.assertEqual(row['layers'], ['defaults', 'project', 'overrides'])
+            self.assertEqual((row['value'], row['effective_sources']),
+                             (value, [{'layer': layer, 'kind': 'explicit'}]))
+
     def test_project_source_repository_must_match_its_remote(self):
         self.git('remote','set-url','origin','https://github.com/example/wrong.git')
         with self.assertRaises(ValueError): read_source(self.repo,self.sha,'project.json','project')
@@ -282,7 +337,6 @@ class PreferenceTests(unittest.TestCase):
 
     def test_native_profile_through_founding_pin_register_and_dispatch(self):
         import shutil
-        import sys
         from uuid import UUID
         from monarchy.config import PREFERENCES_PATH
         root = Path(__file__).resolve().parents[1]
@@ -338,6 +392,8 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(values[evidence], ['screenshot', 'walkthrough'])
         row = cli('config', 'explain', ttl, '--project', 'example/project')['config'][ttl]
         self.assertEqual(row['layers'], ['defaults', 'owner', 'project', 'overrides'])
+        signed_row = cli('config', 'show', ttl, '--project', 'example/project')['config'][ttl]
+        self.assertEqual(row['effective_sources'], [{'layer': 'overrides', 'kind': 'explicit'}])
         pinned = self.records.latest_pin('example/project')['payload']['owner']
         self.assertEqual((pinned['path'], pinned['commit'], pinned['bytes']),
                          (PREFERENCES_PATH, head, json.dumps(profile)))
@@ -360,7 +416,7 @@ class PreferenceTests(unittest.TestCase):
             self.assertEqual(bound['standing_orders'], orders['text'])
             settings = json.loads(orders['text'].split('<!-- rule:invariant.effective-settings -->')[1]
                                   .split('```json\n')[1].split('\n```')[0])
-            self.assertEqual(settings[ttl], row)
+            self.assertEqual(settings[ttl], signed_row)
             self.assertEqual(settings[evidence]['value'], values[evidence])
             self.assertIn(note, orders['text'])
             for other in set(notes.values()) - {note}:

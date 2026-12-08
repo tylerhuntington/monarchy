@@ -153,7 +153,7 @@ def _checked_receipt(records, row, receipt, checkpoint):
     return receipt
 
 
-def fold_overrides(records, project=''):
+def fold_overrides(records, project='', *, explanation=None):
     """Validate the full history and fold restrictive config and approved models.
 
     A clear is a receipt effect, never a false value accepted by config.load.
@@ -197,6 +197,9 @@ def fold_overrides(records, project=''):
                     item = value['value']
                     if key in risk.SETTINGS or key == risk.PRESET:
                         for setting, proposed in risk.expanded({key: item}).items():
+                            if explanation is not None and setting == explanation.key:
+                                preset = item if key == risk.PRESET else None
+                                explanation.override_inputs.append((proposed, preset))
                             if setting in config:
                                 proposed = risk.restrict(setting, config[setting], proposed)
                             config[setting] = proposed
