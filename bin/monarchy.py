@@ -19,7 +19,7 @@ import os
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from monarchy.config import ConfigError, load_file
+from monarchy.config import ConfigError, load_file, resolve
 
 
 class Invalid(Exception):
@@ -274,7 +274,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "check" and args.preferences is not None:
-            load_file(args.preferences, "owner", native=True)
+            resolve(owner=load_file(args.preferences, "owner", native=True))
             output = {"valid": True}
         elif args.command == "check":
             royalty = load_royalty(args.royalty)

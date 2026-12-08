@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 
+from . import risk
 from .config import KEYS, canonical_key, load
 from .preferences import Preferences, accepted, digest
 from .records import Conflict, RecordError, _identifier, _now, _payload, system_task_ids
@@ -194,11 +195,19 @@ def fold_overrides(records, project=''):
                     raise ValueError()
                 if row['project'] in ('', project):
                     item = value['value']
-                    if key in config and KEYS[key]['merge'] == 'min':
-                        item = min(config[key], item)
+                    if key in risk.SETTINGS or key == risk.PRESET:
+                        for setting, proposed in risk.expanded({key: item}).items():
+                            if setting in config:
+                                proposed = risk.restrict(setting, config[setting], proposed)
+                            config[setting] = proposed
+                        if key == risk.PRESET:
+                            config[key] = item
+                    elif key in config and KEYS[key]['merge'] == 'min':
+                        config[key] = min(config[key], item)
                     elif key in config and KEYS[key]['merge'] == 'union':
-                        item = sorted(set(config[key]) | set(item))
-                    config[key] = item
+                        config[key] = sorted(set(config[key]) | set(item))
+                    else:
+                        config[key] = item
         except (KeyError, TypeError, ValueError, RecursionError) as exc:
             raise RecordError('stored override history is invalid or stale') from exc
         chain.update(_payload(row).encode())

@@ -55,6 +55,11 @@ class ConfigCLITests(unittest.TestCase):
         preview = self.run_cli('config', 'show', 'voice.zone')
         self.assertEqual(json.loads(preview.stdout)['config']['voice.zone']['layers'], ['defaults'])
         example = ROOT / 'examples/preferences.json'
+        key = 'policy.production.validity_minutes'
+        explanation = self.run_cli('config', 'explain', key, '--owner', str(example))
+        row = json.loads(explanation.stdout)['config'][key]
+        self.assertEqual((row['value'], row['layers'][-1], row['why']['owner']),
+                         (43, 'owner', 'explicit setting'))
         preview = self.run_cli('orders', 'worker', '--owner', str(example))
         self.assertIn('Include the unit beside each measurement.', json.loads(preview.stdout)['text'])
 

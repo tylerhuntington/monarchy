@@ -36,7 +36,9 @@ Use the [version 1 schema](../.monarchy/preferences.schema.json) and the
   "version": 1,
   "settings": {
     "voice.zone": "Asia/Tokyo",
-    "orders.notes.worker": "Include the unit beside each measurement."
+    "orders.notes.worker": "Include the unit beside each measurement.",
+    "policy.preset": "standard",
+    "policy.production.validity_minutes": 43
   }
 }
 ```
@@ -72,6 +74,105 @@ python3 -m monarchy orders worker
 These commands do not create a database, start an agent or install a hook. Preview
 output includes values, contributing layers and `_why` provenance. Keep output
 private when it contains owner data. Preview is not an approved configuration.
+
+## Draft risk preferences
+
+An operator opts in by setting a `policy.*` key in the existing native preferences or a
+scoped layer. An installation with no risk settings keeps its previous standing orders
+and pin digests. Use role notes for tone. Put approval conditions in structured settings.
+
+For example, this private operator profile asks for a screenshot and a short consent
+window. The names and values here are invented.
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "policy.preset": "cautious",
+    "policy.production.validity_minutes": 43,
+    "policy.visual.required_evidence": ["screenshot"]
+  }
+}
+```
+
+The standard, cautious and ship-fast presets supply starting values. An explicit
+key in the same file replaces the preset suggestion. The trusted operator profile
+chooses the baseline within toolkit bounds. Each project or session can then tighten it.
+
+| Setting | Meaning |
+| --- | --- |
+| `policy.production.approver_role` | Required human consent from the owner, optionally with an independent reviewer. |
+| `policy.production.approver_seats` | Allowlist of executing seat identifiers. Human consent applies independently. |
+| `policy.production.release_bound_picker` | Require an explicit picker answer bound to the release, rollout and target. |
+| `policy.production.validity_minutes` | Maximum age of consent in minutes, from 1 to 1440. |
+| `policy.production.prerequisite_stage` | Required passed stage for the candidate. Build, test and staging represent successively stricter gates. |
+| `policy.production.target` | Exact deployment target identifier. A scoped input needs an owner exception to redirect the binding. |
+| `policy.production.allow_self_approval` | Whether supplemental policy permits the requester to supply the required approval when independently eligible. |
+| `policy.production.allow_admin_bypass` | Whether an administrator can seek an exception to supplemental policy. Human consent, host protections and project gates always apply. |
+| `policy.production.audit_all_attempts` | Require a record of every attempt, including refusals and replays. |
+| `policy.merge.approval`, `policy.merge.required_evidence` | Human approval requirement and additional evidence for the candidate. Project-required checks continue to apply. |
+| `policy.outside_contact.mode` | Block contact or require explicit owner approval. |
+| `policy.spending.cap_usd_cents` | Maximum cumulative spend per task in integer US cents, conditional on separate spending authority. |
+| `policy.visual.required_evidence` | Additional evidence for a visual change. |
+| `policy.operations.decision_cadence` | Require an operator decision per batch, checkpoint or action. |
+| `policy.routing.allowed_routes`, `policy.placement.allowed_locations`, `policy.identity.allowed_principals` | Private identifiers for permitted routes, execution locations and authenticated people. |
+| `policy.output.required_items` | Required output, including evidence links or tested revisions. |
+| `policy.publication.allowed_draft_stages` | Accepted stages for draft publication: `working-fix`, `checks-complete`, `review-complete`. |
+| `policy.placement.allowed_heavy_locations` | Additional allowlist of private location identifiers for heavy work. Heavy work must satisfy both location lists. |
+| `policy.delegation.autonomy` | Constrain a delegated task to its existing grant, preparation or observation. |
+
+Optional visual evidence tokens include `annotated-before-after`, `essentials-view`
+and `headed-desktop`. The merge evidence token `owner-sheet-signoff-if-applicable`
+requests a recorded owner sheet signoff when the project's signoff condition applies.
+The consumer checks applicability and the actual evidence.
+
+The resolver applies defaults, owner, project and overrides in that order for risk
+settings. Shorter windows, lower caps and stricter modes win. Evidence and output
+requirements accumulate. Allowlists intersect. A null allowlist adds no constraint
+and an empty list allows no members. Keep concrete identifiers and working profiles
+private. Seats receive effective requirements for their project.
+
+Only the trusted owner profile can specify `policy.relaxations`. Each exception matches
+one repository, receiving layer, key, prior effective value and proposed value exactly.
+For example, an owner can allow a project to request a different window with this
+entry in the profile's `settings` object.
+
+```json
+"policy.relaxations": [{
+  "repository": "example/greenhouse",
+  "layer": "project",
+  "key": "policy.production.validity_minutes",
+  "from": 43,
+  "to": 55
+}]
+```
+
+An owner can include a key in `policy.locks` to prohibit exceptions for it.
+Conflicting lock and exception declarations fail validation. Bounds and required
+human authority apply to every value, including exceptions. Production consumers
+obtain owner trust through the existing approved source pin. The project pin binds
+the repository identity. A working-file preview is for inspection only.
+
+```sh
+python3 -m monarchy config explain policy.production.validity_minutes --owner examples/preferences.json
+python3 -m monarchy config explain policy.merge.required_evidence --owner OWNER --project PROJECT --overrides SESSION
+python3 -m monarchy --state PRIVATE_DB config explain policy.production.approver_seats --project example/greenhouse
+```
+
+A private consumer can import `monarchy.preferences.read_policy(records, repository)`
+to read a detached dictionary from the current pin and effective scoped overrides.
+Missing pins and holds raise errors. An empty dictionary means the optional policy is
+unconfigured. Offline previews use `monarchy.config.load_file`, `resolve` and
+`policy_values` on the same files. The consumer authenticates events and people,
+verifies evidence, checks live grants and performs any authorized action separately.
+
+The serial fixture in `tests/risk_witness.py` models one explicit owner-picker flow
+using invented identities, a mock event source and a temporary attempt log. Run an
+individual portable case from the checkout with the following command.
+
+```sh
+PYTHONPATH=tests python3 -m unittest -v test_risk_witness.WitnessTests.test_wrong_target
+```
 
 ## Found and pin
 

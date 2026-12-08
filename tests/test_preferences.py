@@ -303,7 +303,13 @@ class PreferenceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
 
+        from monarchy.preferences import read_policy
+        ttl = 'policy.production.validity_minutes'
+        evidence = 'policy.visual.required_evidence'
         profile = json.loads((root / 'examples/preferences.json').read_text())
+        profile['settings'].update({'policy.preset': 'standard', ttl: 74})
+        project = {'project.repository': 'example/project', ttl: 52, evidence: ['walkthrough']}
+        (self.repo / 'project.json').write_text(json.dumps(project))
         notes = {'queen': 'Summarize in two paragraphs.', 'emissary': 'Quote the reference.',
                  'worker': profile['settings']['orders.notes.worker']}
         for role, note in notes.items():
@@ -311,11 +317,12 @@ class PreferenceTests(unittest.TestCase):
         path = self.repo / PREFERENCES_PATH
         path.parent.mkdir()
         path.write_text(json.dumps(profile))
-        self.git('add', PREFERENCES_PATH)
+        self.git('add', PREFERENCES_PATH, 'project.json')
         self.git('commit', '-m', 'Native owner preferences')
         head = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', head)
         sources = ('--owner-repo', self.repo, '--owner-commit', head,
-                   '--project-repo', self.repo, '--project-commit', self.sha, '--project-file', 'project.json')
+                   '--project-repo', self.repo, '--project-commit', head, '--project-file', 'project.json')
         boxes = cli('config', 'founding', *sources)['decisions']
         self.assertEqual(len(boxes), 2)
         answer = self.root / 'answer.json'
@@ -324,6 +331,13 @@ class PreferenceTests(unittest.TestCase):
             cli('answer', box['decision_id'], answer, '--revision', box['revision'], '--owner-message', 'fixture-answer')
         pin = cli('config', 'pin', *sources, '--owner-message', 'fixture-pin')
         path.unlink()
+        self.prefs.override(ttl, 38, owner_message='sample-limit', project='example/project')
+        self.prefs.override(evidence, [], owner_message='sample-visual', project='example/project')
+        values = read_policy(self.records, 'example/project')
+        self.assertEqual(values[ttl], 38)
+        self.assertEqual(values[evidence], ['screenshot', 'walkthrough'])
+        row = cli('config', 'explain', ttl, '--project', 'example/project')['config'][ttl]
+        self.assertEqual(row['layers'], ['defaults', 'owner', 'project', 'overrides'])
         pinned = self.records.latest_pin('example/project')['payload']['owner']
         self.assertEqual((pinned['path'], pinned['commit'], pinned['bytes']),
                          (PREFERENCES_PATH, head, json.dumps(profile)))
@@ -344,6 +358,10 @@ class PreferenceTests(unittest.TestCase):
             self.assertEqual(bound['config_pin'], pin['pin_id'])
             self.assertEqual(bound['orders_sha256'], orders['sha256'])
             self.assertEqual(bound['standing_orders'], orders['text'])
+            settings = json.loads(orders['text'].split('<!-- rule:invariant.effective-settings -->')[1]
+                                  .split('```json\n')[1].split('\n```')[0])
+            self.assertEqual(settings[ttl], row)
+            self.assertEqual(settings[evidence]['value'], values[evidence])
             self.assertIn(note, orders['text'])
             for other in set(notes.values()) - {note}:
                 self.assertNotIn(other, orders['text'])

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+from . import risk
 from .records import RoyaltyRecords, RecordError, _payload
 from .conductor import ConductorTransport, TransportError, _json
 from .supervision import Royalty
@@ -60,6 +61,12 @@ def parser():
     check.add_argument('file'); check.add_argument('--layer', choices=('project', 'owner'), required=True)
     show = actions.add_parser('show')
     show.add_argument('key', nargs='?'); show.add_argument('--owner'); show.add_argument('--project')
+    show.add_argument('--overrides')
+    explain = actions.add_parser('explain', help='inspect one effective setting and its provenance')
+    explain.add_argument('key')
+    explain.add_argument('--owner')
+    explain.add_argument('--project')
+    explain.add_argument('--overrides')
     for action in ('founding', 'pin'):
         sub = actions.add_parser(action)
         sub.add_argument('--owner-repo', required=True); sub.add_argument('--owner-commit', required=True)
@@ -73,6 +80,7 @@ def parser():
     orders = commands.add_parser('orders', help='render hash-pinned role standing orders')
     orders.add_argument('role', choices=('queen', 'emissary', 'worker', 'secretary'), metavar='{queen,emissary,worker}')
     orders.add_argument('--owner'); orders.add_argument('--project')
+    orders.add_argument('--overrides')
     prompt = commands.add_parser('prompt', help='observe a native Queen prompt without recording answers')
     prompt.add_argument('action', choices=('open', 'close', 'cancel', 'unknown', 'status'))
     prompt.add_argument('--session', required=True); prompt.add_argument('--prompt-id')
@@ -191,7 +199,8 @@ def parser():
 def preview(args):
     owner = load_file(Path(args.owner), 'owner') if args.owner else None
     project = load_file(Path(args.project), 'project') if args.project else None
-    return {'config': resolve(owner=owner, project=project), 'preview': True, 'held': False}
+    overrides = load_file(Path(args.overrides), 'overrides') if args.overrides else None
+    return {'config': resolve(owner=owner, project=project, overrides=overrides), 'preview': True, 'held': False}
 
 
 def sources(args):
@@ -231,11 +240,13 @@ def main(argv=None):
             output({'valid': True})
             return
         if args.command == 'config' and args.config_action == 'check':
-            load_file(Path(args.file), args.layer)
+            resolve(**{args.layer: load_file(Path(args.file), args.layer)})
             output({'valid': True, 'layer': args.layer})
             return
-        is_view = args.command == 'orders' or (args.command == 'config' and args.config_action == 'show')
+        is_view = args.command == 'orders' or (args.command == 'config' and args.config_action in ('show', 'explain'))
         if is_view:
+            if args.state and args.overrides:
+                raise ConfigError('file overrides require preview mode')
             if args.owner or not args.state:
                 view = preview(args)
             else:
@@ -249,7 +260,12 @@ def main(argv=None):
             else:
                 if args.key:
                     args.key = canonical_key(args.key)
-                    if args.key not in view['config']: raise ConfigError('unknown configuration key')
+                    if args.key not in view['config']:
+                        if args.config_action != 'explain' or args.key not in {*risk.SETTINGS, *risk.INPUTS}:
+                            raise ConfigError('unknown configuration key')
+                        view['configured'] = False
+                        view['config'][args.key] = {'value': None, 'layers': ['defaults'],
+                                                   'why': {'defaults': 'Optional policy setting is unconfigured.'}}
                     view['config'] = {args.key: view['config'][args.key]}
                 output(view)
             return

@@ -10,6 +10,8 @@ import math
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import risk
+
 
 PREFERENCES_PATH = '.monarchy/preferences.json'
 MAX_BYTES = 65536
@@ -128,6 +130,9 @@ KEYS = {
     'royalty.away': _spec(False, 'restriction', home='overrides'),
 }
 
+KEYS.update(risk.SETTINGS)
+KEYS.update(risk.INPUTS)
+
 
 def canonical_key(key):
     """Normalize public aliases to the stable keys used by existing pins."""
@@ -224,6 +229,32 @@ def _validate_value(key, value):
     valid = False
     if kind == 'integer':
         valid = type(value) is int and spec['minimum'] <= value <= spec['maximum']
+    elif kind == 'boolean':
+        valid = type(value) is bool and value in spec['choices']
+    elif kind == 'identifier':
+        valid = type(value) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,63}', value) is not None
+    elif kind == 'identifiers':
+        valid = (type(value) is list and len(value) <= 32
+                 and all(type(v) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', v) for v in value)
+                 and len(set(value)) == len(value))
+    elif kind == 'enum-list':
+        valid = (type(value) is list and len(value) <= len(spec['choices'])
+                 and all(type(v) is str and v in spec['choices'] for v in value)
+                 and len(set(value)) == len(value))
+    elif kind == 'relaxations':
+        if type(value) is not list or len(value) > 32:
+            _fail(key, 'expected bounded owner exceptions')
+        for change in value:
+            if (type(change) is not dict or set(change) != {'key', 'layer', 'repository', 'from', 'to'}
+                    or type(change['key']) is not str or change['key'] not in risk.SETTINGS
+                    or change['layer'] not in ('project', 'overrides')):
+                _fail(key, 'invalid scoped change')
+            _validate_value('project.repository', change['repository'])
+            if not change['repository']:
+                _fail(key, 'repository is required')
+            for field in ('from', 'to'):
+                _validate_value(change['key'], change[field])
+        valid = True
     elif kind == 'restriction':
         valid = value is True  # Releasing a restriction belongs to the approved verb path.
     elif kind == 'text':
@@ -305,6 +336,9 @@ def _validate(value, layer):
     if '_why' in value:
         result['_why'] = copy.deepcopy(normalized_why)
     if layer == 'owner':
+        locks = result.get(risk.LOCKS, [])
+        if any(change['key'] in locks for change in result.get(risk.RELAXATIONS, [])):
+            _fail(risk.RELAXATIONS, 'locked setting cannot have an exception')
         start = result.get('cadence.reminder_start', KEYS['cadence.reminder_start']['default'])
         end = result.get('cadence.reminder_end', KEYS['cadence.reminder_end']['default'])
         if start >= end:
@@ -351,6 +385,50 @@ def load_file(path, layer, *, native=False):
     return load(raw, layer, native=native or (layer == 'owner' and path.match(PREFERENCES_PATH)))
 
 
+def _resolve_risk(checked):
+    if not any(key in risk.SETTINGS or key in risk.INPUTS for layer in checked.values() for key in layer):
+        return {}
+    repository = checked['project'].get('project.repository')
+    allowed = checked['owner'].get(risk.RELAXATIONS, [])
+    result = {k: {'value': _validate_value(k, spec['default']), 'layers': ['defaults'], 'why': {}}
+              for k, spec in risk.SETTINGS.items()}
+    for layer in risk.LAYERS:
+        source = checked[layer]
+        for key, proposed in risk.expanded(source).items():
+            proposed = _validate_value(key, proposed)
+            entry = result[key]
+            current = entry['value']
+            change = {'key': key, 'layer': layer, 'repository': repository, 'from': current, 'to': proposed}
+            authorized = change in allowed
+            if layer == 'owner' or authorized:
+                effective = proposed
+            else:
+                effective = risk.restrict(key, current, proposed)
+            entry['value'] = _validate_value(key, effective)
+            entry['layers'].append(layer)
+            origin = 'explicit setting' if key in source else 'preset ' + source[risk.PRESET]
+            if authorized:
+                origin += ' (owner exception)'
+            elif effective != proposed:
+                origin += ' (restriction retained)'
+            explanation = source.get('_why', {}).get(key if key in source else risk.PRESET)
+            entry['why'][layer] = origin + ('. ' + explanation if explanation else '')
+        for key in risk.INPUTS:
+            if key in source:
+                result[key] = {'value': copy.deepcopy(source[key]), 'layers': [layer],
+                               'why': {layer: source['_why'][key]} if key in source.get('_why', {}) else {}}
+    return result
+
+
+def policy_values(config):
+    """Copy the effective values from resolve() or a current pin. Empty means unconfigured."""
+    if not any(key in config for key in risk.SETTINGS):
+        return {}
+    if not risk.SETTINGS.keys() <= config.keys():
+        raise ConfigError('incomplete resolved policy')
+    return {key: _validate_value(key, config[key]['value']) for key in risk.SETTINGS}
+
+
 def resolve(project=None, owner=None, overrides=None):
     """Resolve one project's preferences without competing replace homes.
 
@@ -361,8 +439,10 @@ def resolve(project=None, owner=None, overrides=None):
     inputs = {'project': project, 'owner': owner, 'overrides': overrides}
     checked = {layer: _validate({} if value is None else value, layer)
                for layer, value in inputs.items()}
-    result = {}
+    result = _resolve_risk(checked)
     for key, spec in KEYS.items():
+        if key in risk.SETTINGS or key in risk.INPUTS:
+            continue
         entry = {'value': copy.deepcopy(spec['default']), 'layers': ['defaults'], 'why': {}}
         for layer in LAYERS:
             source = checked[layer]
@@ -387,9 +467,13 @@ def resolve(project=None, owner=None, overrides=None):
     return result
 
 
-def defaults_digest():
+def defaults_digest(config=None):
     """Pin both default values and validation policy, including invariant floors."""
-    data = json.dumps({'keys': KEYS, 'invariants': INVARIANTS}, sort_keys=True,
+    material = {'keys': {k: v for k, v in KEYS.items() if k not in risk.SETTINGS and k not in risk.INPUTS},
+                'invariants': INVARIANTS}
+    if config is not None and any(key in config for key in risk.SETTINGS):
+        material.update(keys=KEYS, presets=risk.PRESETS)
+    data = json.dumps(material, sort_keys=True,
                       separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 
@@ -403,7 +487,14 @@ def widening(before, after, layer='project'):
     """
     previous, candidate = _validate(before, layer), _validate(after, layer)
     changes = []
+    old_policy, new_policy = risk.expanded(previous), risk.expanded(candidate)
+    for key, old in old_policy.items():
+        # A removed contributor may have constrained a more permissive owner profile.
+        if key not in new_policy or risk.restrict(key, old, new_policy[key]) != new_policy[key]:
+            changes.append(key)
     for key, spec in KEYS.items():
+        if key in risk.SETTINGS:
+            continue
         if layer not in spec['layers']:
             continue
         old = previous.get(key, spec['default'])

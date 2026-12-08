@@ -285,7 +285,32 @@
               "owner.account_facts",
               "owner.local_bridge_policy",
               "profiles.emissary",
-              "orders.notes.emissary"
+              "orders.notes.emissary",
+              "policy.production.approver_role",
+              "policy.production.release_bound_picker",
+              "policy.production.validity_minutes",
+              "policy.production.prerequisite_stage",
+              "policy.production.target",
+              "policy.production.allow_self_approval",
+              "policy.production.allow_admin_bypass",
+              "policy.production.audit_all_attempts",
+              "policy.merge.approval",
+              "policy.merge.required_evidence",
+              "policy.outside_contact.mode",
+              "policy.spending.cap_usd_cents",
+              "policy.visual.required_evidence",
+              "policy.preset",
+              "policy.locks",
+              "policy.relaxations",
+              "policy.operations.decision_cadence",
+              "policy.routing.allowed_routes",
+              "policy.output.required_items",
+              "policy.placement.allowed_locations",
+              "policy.identity.allowed_principals",
+              "policy.delegation.autonomy",
+              "policy.production.approver_seats",
+              "policy.placement.allowed_heavy_locations",
+              "policy.publication.allowed_draft_stages"
             ]
           },
           "additionalProperties": {
@@ -309,6 +334,697 @@
               }
             }
           ]
+        },
+        "policy.production.approver_role": {
+          "enum": [
+            "owner",
+            "owner-and-reviewer"
+          ]
+        },
+        "policy.production.release_bound_picker": {
+          "type": "boolean"
+        },
+        "policy.production.validity_minutes": {
+          "minimum": 1,
+          "maximum": 1440,
+          "type": "integer"
+        },
+        "policy.production.prerequisite_stage": {
+          "enum": [
+            "build",
+            "test",
+            "staging"
+          ]
+        },
+        "policy.production.target": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "policy.production.allow_self_approval": {
+          "type": "boolean"
+        },
+        "policy.production.allow_admin_bypass": {
+          "type": "boolean"
+        },
+        "policy.production.audit_all_attempts": {
+          "type": "boolean"
+        },
+        "policy.merge.approval": {
+          "enum": [
+            "owner",
+            "owner-and-reviewer"
+          ]
+        },
+        "policy.merge.required_evidence": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "tests",
+              "review",
+              "ci",
+              "recording",
+              "owner-sheet-signoff-if-applicable"
+            ]
+          }
+        },
+        "policy.outside_contact.mode": {
+          "enum": [
+            "owner-approved",
+            "blocked"
+          ]
+        },
+        "policy.spending.cap_usd_cents": {
+          "minimum": 0,
+          "maximum": 1000000,
+          "type": "integer"
+        },
+        "policy.visual.required_evidence": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "screenshot",
+              "walkthrough",
+              "annotated-before-after",
+              "essentials-view",
+              "headed-desktop"
+            ]
+          }
+        },
+        "policy.preset": {
+          "enum": [
+            "standard",
+            "cautious",
+            "ship-fast"
+          ]
+        },
+        "policy.locks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "policy.production.approver_role",
+              "policy.production.release_bound_picker",
+              "policy.production.validity_minutes",
+              "policy.production.prerequisite_stage",
+              "policy.production.target",
+              "policy.production.allow_self_approval",
+              "policy.production.allow_admin_bypass",
+              "policy.production.audit_all_attempts",
+              "policy.merge.approval",
+              "policy.merge.required_evidence",
+              "policy.outside_contact.mode",
+              "policy.spending.cap_usd_cents",
+              "policy.visual.required_evidence",
+              "policy.operations.decision_cadence",
+              "policy.routing.allowed_routes",
+              "policy.output.required_items",
+              "policy.placement.allowed_locations",
+              "policy.identity.allowed_principals",
+              "policy.delegation.autonomy",
+              "policy.production.approver_seats",
+              "policy.placement.allowed_heavy_locations",
+              "policy.publication.allowed_draft_stages"
+            ]
+          }
+        },
+        "policy.relaxations": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "repository",
+              "layer",
+              "key",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,99}/[A-Za-z0-9_.-]{1,100}$"
+              },
+              "layer": {
+                "enum": [
+                  "project",
+                  "overrides"
+                ]
+              },
+              "key": {
+                "enum": [
+                  "policy.production.approver_role",
+                  "policy.production.release_bound_picker",
+                  "policy.production.validity_minutes",
+                  "policy.production.prerequisite_stage",
+                  "policy.production.target",
+                  "policy.production.allow_self_approval",
+                  "policy.production.allow_admin_bypass",
+                  "policy.production.audit_all_attempts",
+                  "policy.merge.approval",
+                  "policy.merge.required_evidence",
+                  "policy.outside_contact.mode",
+                  "policy.spending.cap_usd_cents",
+                  "policy.visual.required_evidence",
+                  "policy.operations.decision_cadence",
+                  "policy.routing.allowed_routes",
+                  "policy.output.required_items",
+                  "policy.placement.allowed_locations",
+                  "policy.identity.allowed_principals",
+                  "policy.delegation.autonomy",
+                  "policy.production.approver_seats",
+                  "policy.placement.allowed_heavy_locations",
+                  "policy.publication.allowed_draft_stages"
+                ]
+              },
+              "from": {},
+              "to": {}
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.approver_role"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.approver_role"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.approver_role"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.release_bound_picker"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.release_bound_picker"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.release_bound_picker"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.validity_minutes"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.validity_minutes"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.validity_minutes"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.prerequisite_stage"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.prerequisite_stage"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.prerequisite_stage"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.target"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.target"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.target"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.allow_self_approval"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.allow_self_approval"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.allow_self_approval"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.allow_admin_bypass"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.allow_admin_bypass"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.allow_admin_bypass"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.audit_all_attempts"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.audit_all_attempts"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.audit_all_attempts"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.merge.approval"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.merge.approval"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.merge.approval"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.merge.required_evidence"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.merge.required_evidence"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.merge.required_evidence"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.outside_contact.mode"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.outside_contact.mode"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.outside_contact.mode"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.spending.cap_usd_cents"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.spending.cap_usd_cents"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.spending.cap_usd_cents"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.visual.required_evidence"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.visual.required_evidence"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.visual.required_evidence"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.operations.decision_cadence"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.operations.decision_cadence"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.operations.decision_cadence"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.routing.allowed_routes"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.routing.allowed_routes"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.routing.allowed_routes"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.output.required_items"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.output.required_items"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.output.required_items"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.placement.allowed_locations"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.placement.allowed_locations"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.placement.allowed_locations"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.identity.allowed_principals"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.identity.allowed_principals"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.identity.allowed_principals"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.delegation.autonomy"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.delegation.autonomy"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.delegation.autonomy"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.production.approver_seats"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.production.approver_seats"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.production.approver_seats"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.placement.allowed_heavy_locations"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.placement.allowed_heavy_locations"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.placement.allowed_heavy_locations"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "policy.publication.allowed_draft_stages"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "from": {
+                      "$ref": "#/properties/settings/properties/policy.publication.allowed_draft_stages"
+                    },
+                    "to": {
+                      "$ref": "#/properties/settings/properties/policy.publication.allowed_draft_stages"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "policy.operations.decision_cadence": {
+          "enum": [
+            "per-batch",
+            "per-checkpoint",
+            "per-action"
+          ]
+        },
+        "policy.routing.allowed_routes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "policy.output.required_items": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "source-link",
+              "evidence-link",
+              "tested-revision",
+              "check-result",
+              "decision-reference",
+              "summary"
+            ]
+          }
+        },
+        "policy.placement.allowed_locations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "policy.identity.allowed_principals": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "policy.delegation.autonomy": {
+          "enum": [
+            "within-grant",
+            "prepare-only",
+            "observe-only"
+          ]
+        },
+        "policy.production.approver_seats": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "policy.placement.allowed_heavy_locations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+          }
+        },
+        "policy.publication.allowed_draft_stages": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "working-fix",
+              "checks-complete",
+              "review-complete"
+            ]
+          }
         }
       },
       "allOf": [
