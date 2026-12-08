@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
-from .config import ConfigError, KEYS, canonical_key, defaults_digest, load, resolve, widening
+from .config import ConfigError, KEYS, PREFERENCES_PATH, canonical_key, defaults_digest, load, resolve, widening
 from .orders import render
 from .conductor import MAX_TEXT_BYTES
 from .records import Conflict, RecordError, owner_answered, system_task_ids
@@ -33,12 +33,16 @@ def read_source(root, commit, path, layer):
     """Read bounded regular blobs by full commit, never mutable checkout bytes."""
     if layer not in {'owner', 'project'} or not isinstance(commit, str) or not REVISION.fullmatch(commit):
         raise ConfigError('source requires a full commit')
+    if _git(root, 'cat-file', '-t', commit).strip() != b'commit':
+        raise ConfigError('source requires a commit object')
+    if layer == 'owner' and path is None:
+        # Discover only at the selected commit. An invalid native file must hold.
+        native_entry = _git(root, 'ls-tree', commit, '--', PREFERENCES_PATH)
+        path = PREFERENCES_PATH if native_entry else 'owner.json'
     if (not isinstance(path, str) or len(path) > 512 or not path
             or PurePosixPath(path).is_absolute() or any(p in {'..', '.'} for p in path.split('/'))
             or any(c in path for c in '\x00\n\r\\:')):
         raise ConfigError('invalid source path')
-    if _git(root, 'cat-file', '-t', commit).strip() != b'commit':
-        raise ConfigError('source requires a commit object')
     if layer == 'project':
         ref = _git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD').decode().strip()
         if not ref.startswith('refs/remotes/origin/') or ref == 'refs/remotes/origin/HEAD':
@@ -52,7 +56,7 @@ def read_source(root, commit, path, layer):
     if not 0 < size <= 65536:
         raise ConfigError('source exceeds file bound')
     raw = _git(root, 'cat-file', 'blob', blob)
-    values = load(raw, layer)
+    values = load(raw, layer, native=layer == 'owner' and path == PREFERENCES_PATH)
     repository = ''
     if layer == 'project':
         from .conductor import _native_repo
@@ -283,6 +287,8 @@ class Preferences:
         view = self.require_current(result['repository'])
         meta = result['metadata']
         role = meta.get('profile_role', 'worker')
+        if role == 'emissary':
+            role = 'secretary'  # Stable identity in founding answers, pins and admission.
         if role not in {'queen', 'secretary', 'worker'}:
             raise ConfigError('invalid profile role')
         profile = view['config']['profiles.' + role]['value']

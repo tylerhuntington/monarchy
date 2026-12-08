@@ -17,6 +17,11 @@ import time
 import os
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from monarchy.config import ConfigError, load_file
+
+
 class Invalid(Exception):
     """Invalid configuration or unavailable observation; no completion implied."""
 
@@ -260,13 +265,18 @@ def main(argv=None):
         source = item.add_mutually_exclusive_group(required=True)
         source.add_argument("--royalty", type=Path)
         source.add_argument("--court", dest="royalty", type=Path, help=argparse.SUPPRESS)
+        if command == "check":
+            source.add_argument("--preferences", type=Path)
         if command == "watch":
             item.add_argument("--state", required=True, type=Path)
             item.add_argument("--interval", type=positive_seconds, default=30)
             item.add_argument("--timeout", type=positive_seconds, default=600)
     args = parser.parse_args(argv)
     try:
-        if args.command == "check":
+        if args.command == "check" and args.preferences is not None:
+            load_file(args.preferences, "owner", native=True)
+            output = {"valid": True}
+        elif args.command == "check":
             royalty = load_royalty(args.royalty)
             output = {"valid": True, "tasks": len(royalty["tasks"])}
         elif args.command == "status":
@@ -275,10 +285,10 @@ def main(argv=None):
             output = watch(args.royalty, args.state, args.interval, args.timeout)
         print(json.dumps(output, indent=2))
         return 1 if output.get("degraded") else 0
-    except (Invalid, OSError) as exc:
+    except (ConfigError, Invalid, OSError) as exc:
         # Filesystem error text may contain private paths. Transport errors are
         # already sanitized by Reader and never include native stderr or stdout.
-        message = str(exc) if isinstance(exc, Invalid) else "local file operation failed"
+        message = str(exc) if isinstance(exc, (Invalid, ConfigError)) else "local file operation failed"
         print(json.dumps({"error": message}))
         return 1
     except KeyboardInterrupt:

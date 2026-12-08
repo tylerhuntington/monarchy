@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "settings": {
+    "voice.zone": "Asia/Tokyo",
+    "orders.notes.worker": "Include the unit beside each measurement."
+  }
+}

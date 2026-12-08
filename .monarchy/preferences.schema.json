@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Monarchy owner preferences, version 1",
+  "description": "Owner preferences only. The CLI additionally checks installed time zones, lexical integer types, configured keys for explanations, cross-setting limits, UTF-8, duplicate JSON members and document bounds. Founding and pin approvals are separate.",
+  "type": "object",
+  "required": [
+    "version",
+    "settings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "voice.max_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "voice.zone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 128,
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              },
+              "pattern": "\\S",
+              "description": "An installed IANA time zone, or null."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voice.forbidden_characters": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 1,
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            },
+            "pattern": "\\S"
+          }
+        },
+        "forwards.max_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "forwards.max_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "reports.max_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "reports.max_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "failures.identical_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "failures.no_progress_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "prompts.abandoned_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "profiles.queen": {
+          "$ref": "#/$defs/profile"
+        },
+        "profiles.secretary": {
+          "$ref": "#/$defs/profile"
+        },
+        "profiles.worker": {
+          "$ref": "#/$defs/profile"
+        },
+        "orders.omit": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "enum": [
+              "archive.salvage",
+              "archive.session-tidy",
+              "backlog.capacity-review",
+              "backlog.owner-grant",
+              "backlog.selection",
+              "conversation.bounded-approval",
+              "conversation.decision-box",
+              "conversation.no-prose-decisions",
+              "conversation.owner-controls",
+              "conversation.requested-decisions",
+              "coordination.owner-channel",
+              "delegation.owner-boxes",
+              "delegation.revocation",
+              "delegation.taxonomy",
+              "delivery.owner-review",
+              "delivery.supervision",
+              "delivery.worker-return",
+              "dispatch.profile-readback",
+              "founding.confirm-facts",
+              "priority.followup",
+              "priority.owner-followup",
+              "review.internal-approval",
+              "review.readiness",
+              "review.signoff",
+              "review.visible-evidence",
+              "succession.leadership",
+              "supervision.digests",
+              "supervision.idle-ladder",
+              "supervision.rearm",
+              "supervision.report-deadlines",
+              "voice.manual-steps",
+              "voice.plain-language",
+              "voice.timestamp-and-characters",
+              "worker.bound-scope",
+              "worker.durable-closeout",
+              "worker.recovery",
+              "worker.report-route",
+              "worker.review",
+              "worker.visible-evidence"
+            ]
+          }
+        },
+        "orders.notes.queen": {
+          "$ref": "#/$defs/note"
+        },
+        "orders.notes.secretary": {
+          "$ref": "#/$defs/note"
+        },
+        "orders.notes.worker": {
+          "$ref": "#/$defs/note"
+        },
+        "cadence.sweep_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "cadence.report_overdue_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "cadence.status_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "cadence.stale_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "cadence.reminder_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "cadence.reminder_start": {
+          "$ref": "#/$defs/clock"
+        },
+        "cadence.reminder_end": {
+          "$ref": "#/$defs/clock"
+        },
+        "cadence.digest_time": {
+          "$ref": "#/$defs/clock"
+        },
+        "backlog.builder_cap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "rotation.time": {
+          "$ref": "#/$defs/clock"
+        },
+        "rotation.name": {
+          "type": "string",
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "rotation.retired_name": {
+          "type": "string",
+          "maxLength": 128,
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "archive.hold_hours": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 8760
+        },
+        "archive.protected_workspaces": {
+          "$ref": "#/$defs/strings"
+        },
+        "owner.slots": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 64
+        },
+        "owner.reserved_slots": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 64
+        },
+        "owner.account_facts": {
+          "$ref": "#/$defs/strings"
+        },
+        "owner.local_bridge_policy": {
+          "enum": [
+            "disabled",
+            "read-only"
+          ]
+        },
+        "profiles.emissary": {
+          "$ref": "#/$defs/profile"
+        },
+        "orders.notes.emissary": {
+          "$ref": "#/$defs/note"
+        },
+        "_why": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "voice.max_lines",
+              "voice.zone",
+              "voice.forbidden_characters",
+              "forwards.max_lines",
+              "forwards.max_chars",
+              "reports.max_lines",
+              "reports.max_chars",
+              "failures.identical_limit",
+              "failures.no_progress_limit",
+              "prompts.abandoned_minutes",
+              "profiles.queen",
+              "profiles.secretary",
+              "profiles.worker",
+              "orders.omit",
+              "orders.notes.queen",
+              "orders.notes.secretary",
+              "orders.notes.worker",
+              "cadence.sweep_minutes",
+              "cadence.report_overdue_minutes",
+              "cadence.status_minutes",
+              "cadence.stale_minutes",
+              "cadence.reminder_minutes",
+              "cadence.reminder_start",
+              "cadence.reminder_end",
+              "cadence.digest_time",
+              "backlog.builder_cap",
+              "rotation.time",
+              "rotation.name",
+              "rotation.retired_name",
+              "archive.hold_hours",
+              "archive.protected_workspaces",
+              "owner.slots",
+              "owner.reserved_slots",
+              "owner.account_facts",
+              "owner.local_bridge_policy",
+              "profiles.emissary",
+              "orders.notes.emissary"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/explanation"
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "profiles.secretary",
+                  "profiles.emissary"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "orders.notes.secretary",
+                  "orders.notes.emissary"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "profiles.secretary",
+              "profiles.emissary"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "orders.notes.secretary",
+              "orders.notes.emissary"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "note": {
+      "type": "string",
+      "maxLength": 2000,
+      "not": {
+        "pattern": "[\\u0000-\\u0008\\u000b-\\u001f\\u007f]"
+      }
+    },
+    "explanation": {
+      "type": "string",
+      "maxLength": 2000,
+      "not": {
+        "pattern": "[\\u0000-\\u0008\\u000b-\\u001f\\u007f]"
+      },
+      "pattern": "\\S"
+    },
+    "strings": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "maxLength": 256,
+        "not": {
+          "pattern": "[\\u0000-\\u001f\\u007f]"
+        },
+        "pattern": "\\S"
+      }
+    },
+    "clock": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 5,
+      "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+    },
+    "profileField": {
+      "type": "string",
+      "maxLength": 128,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      },
+      "pattern": "\\S",
+      "allOf": [
+        {
+          "not": {
+            "pattern": "^-"
+          }
+        }
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "model",
+        "effort",
+        "fast_mode"
+      ],
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/profileField"
+        },
+        "model": {
+          "$ref": "#/$defs/profileField"
+        },
+        "effort": {
+          "$ref": "#/$defs/profileField"
+        },
+        "fast_mode": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

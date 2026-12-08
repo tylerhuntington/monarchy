@@ -43,3 +43,37 @@ class ConfigCLITests(unittest.TestCase):
         result=self.run_cli('status','task')
         self.assertNotEqual(result.returncode,0)
         self.assertIn('--state',result.stderr)
+
+    def test_native_defaults_example_and_schema_keys(self):
+        from monarchy.config import KEYS, load, resolve
+        schema = json.loads((ROOT / '.monarchy/preferences.schema.json').read_text())
+        properties = schema['properties']['settings']['properties']
+        owner_keys = {key for key, spec in KEYS.items() if 'owner' in spec['layers']}
+        self.assertEqual(set(properties), owner_keys | {'_why', 'profiles.emissary', 'orders.notes.emissary'})
+        empty = load('{"version":1,"settings":{}}', 'owner')
+        self.assertEqual(resolve(owner=empty), resolve())
+        preview = self.run_cli('config', 'show', 'voice.zone')
+        self.assertEqual(json.loads(preview.stdout)['config']['voice.zone']['layers'], ['defaults'])
+        example = ROOT / 'examples/preferences.json'
+        preview = self.run_cli('orders', 'worker', '--owner', str(example))
+        self.assertIn('Include the unit beside each measurement.', json.loads(preview.stdout)['text'])
+
+    def test_native_check_fails_closed_with_private_diagnostics(self):
+        private = 'PRIVATE_FIXTURE'
+        values = [{'version': version, 'settings': {}} for version in (True, 1.0, 2)]
+        values += [{'settings': {}}, {'version': 1}, {'version': 1, private: True, 'settings': {}},
+                   {'voice.zone': 'UTC'}]
+        values += [{'version': 1, 'settings': settings} for settings in [
+            {private: private}, {'orders.omit': ['invariant.owner-route']},
+            {'royalty.paused': False}, {'project.repository': private},
+            {'orders.notes.emissary': private, 'orders.notes.secretary': private},
+            {'owner.slots': 1, 'owner.reserved_slots': 2}, {'voice.zone': private}]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, private + '.json')
+            for value in [*values, json.loads((ROOT / 'examples/preferences.json').read_text())]:
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value))
+                    check = subprocess.run([sys.executable, str(ROOT / 'bin/monarchy.py'), 'check',
+                                            '--preferences', str(path)], cwd=tmp, capture_output=True, text=True)
+                    self.assertEqual(check.returncode == 0, value not in values)
+                    self.assertNotIn(private, check.stdout + check.stderr)

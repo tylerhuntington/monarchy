@@ -21,8 +21,9 @@ matching `sha256` to the brief or leadership record. Configuration drift,
 a missing pin or a digest mismatch holds dispatch.
 
 At founding, preview the role with `python3 -m monarchy orders queen`.
-If the owner supplies a proposed profile, append `--owner "$OWNER_FILE"`
-to preview it. Previewing preserves the existing founding approval steps.
+For a proposed native profile, append
+`--owner "$OWNER_REPO/.monarchy/preferences.json"` using the supplied owner
+repository. With no supplied profile, preview uses toolkit defaults. Previewing preserves the existing founding approval steps.
 See [Configure the royalty](../docs/configuration.md#validate-and-preview-without-state).
 
 ## Intake

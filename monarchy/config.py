@@ -11,6 +11,7 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+PREFERENCES_PATH = '.monarchy/preferences.json'
 MAX_BYTES = 65536
 MAX_NODES = 4096
 MAX_DEPTH = 8
@@ -129,9 +130,10 @@ KEYS = {
 
 
 def canonical_key(key):
-    """Accept restrictions recorded under their original names."""
+    """Normalize public aliases to the stable keys used by existing pins."""
     return {'court.paused': 'royalty.paused', 'court.stopped': 'royalty.stopped',
-            'court.away': 'royalty.away'}.get(key, key)
+            'court.away': 'royalty.away', 'profiles.emissary': 'profiles.secretary',
+            'orders.notes.emissary': 'orders.notes.secretary'}.get(key, key)
 
 
 def _fail(key=None, reason='invalid configuration'):
@@ -310,7 +312,12 @@ def _validate(value, layer):
     return result
 
 
-def load(raw, layer):
+def _check_slots(slots, reserved):
+    if slots is not None and reserved is not None and reserved > slots:
+        _fail('owner.reserved_slots', 'reserved slots exceed total slots')
+
+
+def load(raw, layer, *, native=False):
     """Parse one UTF-8 JSON document; filenames and file I/O belong to callers."""
     if type(raw) not in (bytes, str):
         _fail(reason='expected UTF-8 JSON text')
@@ -321,11 +328,27 @@ def load(raw, layer):
         text = encoded.decode('utf-8')
         data = json.loads(text, object_pairs_hook=_unique_object,
                           parse_constant=_constant, parse_int=_integer_token)
+        envelope = layer == 'owner' and isinstance(data, dict) and ('version' in data or 'settings' in data)
+        if native or envelope:
+            if (layer != 'owner' or type(data) is not dict or set(data) != {'version', 'settings'}
+                    or type(data['version']) is not int or data['version'] != 1):
+                _fail(reason='expected version 1 and settings')
+            data = data['settings']
+            values = _validate(data, layer)
+            _check_slots(values.get('owner.slots'), values.get('owner.reserved_slots'))
+            return values
         return _validate(data, layer)
     except ConfigError:
         raise
     except (ValueError, TypeError, UnicodeError, RecursionError, OverflowError):
         _fail(reason='invalid JSON document')
+
+
+def load_file(path, layer, *, native=False):
+    """Bound local preview/check reads and keep filenames out of diagnostics."""
+    with path.open('rb') as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    return load(raw, layer, native=native or (layer == 'owner' and path.match(PREFERENCES_PATH)))
 
 
 def resolve(project=None, owner=None, overrides=None):
@@ -360,9 +383,7 @@ def resolve(project=None, owner=None, overrides=None):
             if key in source.get('_why', {}):
                 entry['why'][layer] = source['_why'][key]
         result[key] = entry
-    slots, reserved = result['owner.slots']['value'], result['owner.reserved_slots']['value']
-    if slots is not None and reserved is not None and reserved > slots:
-        _fail('owner.reserved_slots', 'reserved slots exceed total slots')
+    _check_slots(result['owner.slots']['value'], result['owner.reserved_slots']['value'])
     return result
 
 

@@ -17,7 +17,10 @@ that guide binds to. Cloning Monarchy creates none of them.
 The owner starts the Queen. Under that assignment, establish an Emissary session
 in the same Monarchy workspace with the selected profile, its role instructions,
 and the royalty's scope. Record both native session IDs in `.monarchy/leadership.md`
-and have the Emissary verify its assignment.
+and have the Emissary verify its assignment. Each seat reads its own pinned
+orders at startup or succession using `orders queen` or `orders emissary`
+with the approved state and project. The dispatcher includes the pinned worker
+orders with each registered assignment. See [configuration](configuration.md).
 
 The current CLI can enable fast mode but cannot explicitly disable it. The
 runtime therefore holds new-session requests with `fast_mode=False`. For that

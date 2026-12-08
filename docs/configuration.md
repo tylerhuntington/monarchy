@@ -13,7 +13,7 @@ printing configuration or rendering orders starts no background service.
 | --- | --- | --- |
 | defaults | `monarchy/config.py` `KEYS` | Reusable recommendations and bounds |
 | project | `.agents/monarchy.json` in a project repository | That project's facts and allowed restrictive limits |
-| owner | `owner.json` in a private repository | Preferences for the royalty and private owner facts |
+| owner | `.monarchy/preferences.json` in the configured owner repository | Preferences for the royalty and private owner facts |
 | overrides | Private royalty records | Allowlisted live restrictions |
 
 Each key has explicit allowed homes. Replace values have a single writable home;
@@ -28,11 +28,25 @@ Inspect the executable `KEYS` table and `config show` for current keys and defau
 duplicates, nonfinite numbers, wrong types, wrong homes and out-of-bounds values
 fail with safe diagnostics. Python 3.9's standard library is sufficient.
 
-A minimal owner file:
+Use the [version 1 schema](../.monarchy/preferences.schema.json) and the
+[synthetic example](../examples/preferences.json) for the owner document.
 
 ```json
-{"voice.zone":"UTC","_why":{"voice.zone":"Confirmed timezone for the royalty"}}
+{
+  "version": 1,
+  "settings": {
+    "voice.zone": "Asia/Tokyo",
+    "orders.notes.worker": "Include the unit beside each measurement."
+  }
+}
 ```
+
+Validate a working copy before committing it to the owner repository. Only the
+schema and synthetic example belong in the public toolkit. At the selected
+owner commit, founding and pinning look first for `.monarchy/preferences.json`.
+If that path is absent, they read the original flat `owner.json`. An explicit
+`--owner-file` selects the exact repository-relative path. A malformed native
+file holds the operation. Existing pins retain their original source bytes.
 
 A minimal project file:
 
@@ -48,8 +62,9 @@ until the two founding confirmations have been recorded.
 
 ```sh
 python3 -m monarchy config check /path/to/project/.agents/monarchy.json --layer project
-python3 -m monarchy config check /path/to/private/owner.json --layer owner
-python3 -m monarchy config show --owner /path/to/private/owner.json --project /path/to/project/.agents/monarchy.json
+python3 bin/monarchy.py check --preferences examples/preferences.json
+python3 -m monarchy orders worker --owner examples/preferences.json
+python3 -m monarchy config show --owner /path/to/private/profile/.monarchy/preferences.json --project /path/to/project/.agents/monarchy.json
 python3 -m monarchy config show reports.max_lines
 python3 -m monarchy orders worker
 ```
@@ -122,7 +137,8 @@ operations; never edit a retained brief or delete pending operations to pass a g
 
 `register` requires an approved pin for its project. It fills a missing binding
 profile from the confirmed role and rejects a conflicting supplied profile.
-`metadata.profile_role` defaults to `worker`. The task retains the pin ID, exact
+`metadata.profile_role` accepts `queen`, `emissary` or `worker` and defaults to `worker`.
+The Emissary uses the existing `secretary` identity in durable records. The task retains the pin ID, exact
 standing orders and their hash. Dispatch includes them with the unchanged
 user-authored brief. Operation admission rechecks the current pin, profile,
 orders integrity and pause/stop inside the journal transaction. Readback of an
@@ -140,7 +156,9 @@ before another external action. Pending decisions and uncertain operations survi
 the migration.
 
 Every order has a stable rule marker. The owner may omit named taste rules through
-`orders.omit` and add bounded `orders.notes.queen`, `.secretary` or `.worker` notes.
+`orders.omit` and add bounded `orders.notes.queen`, `orders.notes.emissary` or `orders.notes.worker` notes.
+The original `orders.notes.secretary` and `profiles.secretary` keys remain valid.
+Use one spelling per setting.
 Invariants cannot be omitted. Project values render as labeled, escaped JSON data,
 not instruction text. Worker briefs exclude unrelated private leadership facts. Pinning rejects orders
 that exceed the transport budget, and registration checks orders plus the complete

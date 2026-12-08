@@ -7,7 +7,7 @@ from pathlib import Path
 from .records import RoyaltyRecords, RecordError, _payload
 from .conductor import ConductorTransport, TransportError, _json
 from .supervision import Royalty
-from .config import ConfigError, canonical_key, load, resolve
+from .config import ConfigError, canonical_key, load, load_file, resolve
 from .preferences import Preferences, read_source, _git
 from .orders import render, OrdersError
 from .conversation import Conversation
@@ -63,7 +63,7 @@ def parser():
     for action in ('founding', 'pin'):
         sub = actions.add_parser(action)
         sub.add_argument('--owner-repo', required=True); sub.add_argument('--owner-commit', required=True)
-        sub.add_argument('--owner-file', default='owner.json')
+        sub.add_argument('--owner-file', help='explicit path within the owner commit')
         sub.add_argument('--project-repo'); sub.add_argument('--project-commit')
         sub.add_argument('--project-file', default='.agents/monarchy.json')
         if action == 'pin': sub.add_argument('--owner-message', required=True)
@@ -189,8 +189,8 @@ def parser():
 
 
 def preview(args):
-    owner = load(Path(args.owner).read_bytes(), 'owner') if args.owner else None
-    project = load(Path(args.project).read_bytes(), 'project') if args.project else None
+    owner = load_file(Path(args.owner), 'owner') if args.owner else None
+    project = load_file(Path(args.project), 'project') if args.project else None
     return {'config': resolve(owner=owner, project=project), 'preview': True, 'held': False}
 
 
@@ -231,7 +231,7 @@ def main(argv=None):
             output({'valid': True})
             return
         if args.command == 'config' and args.config_action == 'check':
-            load(Path(args.file).read_bytes(), args.layer)
+            load_file(Path(args.file), args.layer)
             output({'valid': True, 'layer': args.layer})
             return
         is_view = args.command == 'orders' or (args.command == 'config' and args.config_action == 'show')

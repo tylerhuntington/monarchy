@@ -18,10 +18,11 @@ In a terminal, clone the repository and enter it:
 git clone https://github.com/tylerhuntington/monarchy.git
 cd monarchy
 python3 bin/monarchy.py check --royalty examples/royalty.json
+python3 bin/monarchy.py check --preferences examples/preferences.json
 python3 -m unittest discover -s tests -v
 ```
 
-The check command prints `"valid": true` with zero tasks. The tests should pass
+The watch-list check prints `"valid": true` with zero tasks. The tests should pass
 without credentials or network access. They exercise the record layer, transport
 fixtures, skill packages, and an isolated First Mate outcome store. They do not
 activate the royalty or prove that an agent follows a skill correctly.
