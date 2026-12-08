@@ -19,6 +19,11 @@ def install_tables(connection, version):
     connection.execute("""CREATE TABLE IF NOT EXISTS spending_receipts (
         receipt_id TEXT PRIMARY KEY, activity_id TEXT NOT NULL REFERENCES spending_runs(activity_id),
         kind TEXT NOT NULL, item TEXT NOT NULL, cents INTEGER NOT NULL CHECK(cents >= 0))""")
+    if 'forecast_version' not in {row[1] for row in connection.execute('PRAGMA table_info(spending_receipts)')}:
+        if version >= 10:
+            raise RecordError('royalty database is missing spending forecast history')
+        # Version zero preserves the unordered high-water semantics of all pre-v10 receipts.
+        connection.execute('ALTER TABLE spending_receipts ADD COLUMN forecast_version INTEGER NOT NULL DEFAULT 0')
     connection.execute('CREATE INDEX IF NOT EXISTS spending_by_task ON spending_runs(task_id)')
     connection.execute('CREATE INDEX IF NOT EXISTS spending_by_run ON spending_receipts(activity_id)')
 
@@ -86,28 +91,60 @@ class SpendingRun:
             raise RecordError('missing trusted activity binding')
         return json.loads(row['evidence']), row['repository'], row['task_id']
 
-    def _record(self, kind, receipt_id, item, cents):
+    def _record(self, kind, receipt_id, item, cents, evidence, expected_version=None):
         _identifier(receipt_id, 'receipt')
         _identifier(item, 'item')
         _check_cents(cents)
         db = self.records._connection
         content = (self.activity_id, kind, item, cents)
-        row = db.execute('SELECT activity_id,kind,item,cents FROM spending_receipts WHERE receipt_id=?',
+        row = db.execute('SELECT activity_id,kind,item,cents,forecast_version FROM spending_receipts WHERE receipt_id=?',
                          (receipt_id,)).fetchone()
-        if row is None:
-            db.execute('INSERT INTO spending_receipts VALUES(?,?,?,?,?)', (receipt_id, *content))
-        elif tuple(row) != content:
-            raise Conflict('receipt already bound to different activity or content')
+        if row is not None:
+            if row[:4] != content or (kind == 'revision' and row['forecast_version'] != expected_version + 1):
+                raise Conflict('receipt already bound to different activity or content')
+            return
+        version = 0
+        if kind != 'actual':
+            current = self._forecast(item, evidence)
+            if kind == 'revision' and (current['cents'] is None or expected_version != current['version']):
+                raise Conflict('missing forecast or stale forecast version')
+            version = current['version'] + 1
+        db.execute('INSERT INTO spending_receipts(receipt_id,activity_id,kind,item,cents,forecast_version) '
+                   'VALUES(?,?,?,?,?,?)', (receipt_id, *content, version))
 
-    def _totals(self, evidence):
+    def _forecast(self, item, evidence):
+        estimates, _, versions = self._balances(evidence, item)
+        return dict(cents=estimates.get(item), version=versions.get(item, 0))
+
+    def forecast(self, item):
+        """Read the current whole-line forecast and its compare-and-swap version together."""
+        _identifier(item, 'item')
+        with self.records._transaction():
+            evidence, _, _ = self._binding()
+            return self._forecast(item, evidence)
+
+    def _balances(self, evidence, only_item=None):
         estimates = dict(evidence['lifetime_estimates'] or {})
         actuals = {}
-        for kind, item, cents in self.records._connection.execute(
-                'SELECT kind,item,cents FROM spending_receipts WHERE activity_id=?', (self.activity_id,)):
+        versions = {}
+        query = 'SELECT kind,item,cents,forecast_version FROM spending_receipts WHERE activity_id=?'
+        params = [self.activity_id]
+        if only_item is not None:
+            query += ' AND item=?'
+            params.append(only_item)
+        for kind, item, cents, version in self.records._connection.execute(query + ' ORDER BY forecast_version', params):
+            if kind == 'actual':
+                actuals[item] = actuals.get(item, 0) + cents
+                continue
+            versions[item] = version
             if kind == 'estimate':
                 estimates[item] = max(estimates.get(item, 0), cents)
-            else:
-                actuals[item] = actuals.get(item, 0) + cents
+            else:  # Trusted revision of the complete line.
+                estimates[item] = cents
+        return estimates, actuals, versions
+
+    def _totals(self, evidence):
+        estimates, actuals, _ = self._balances(evidence)
         expected = sum(max(estimates.get(k, 0), actuals.get(k, 0)) for k in estimates.keys() | actuals.keys())
         return dict(activity_id=self.activity_id, estimate_cents=sum(estimates.values()),
                     actual_cents=sum(actuals.values()), expected_total_cents=expected)
@@ -122,10 +159,19 @@ class SpendingRun:
 
     def estimate(self, receipt_id, item, cents):
         """Observe a lifetime line-item forecast and evaluate the total against the current pin."""
+        return self._decide('estimate', receipt_id, item, cents)
+
+    def revise_forecast(self, receipt_id, item, cents, *, expected_version):
+        """Trusted forecaster only. Replace the complete estimate for the verified line version."""
+        if type(expected_version) is not int or expected_version < 0:
+            raise RecordError('expected a nonnegative forecast version')
+        return self._decide('revision', receipt_id, item, cents, expected_version)
+
+    def _decide(self, kind, receipt_id, item, cents, expected_version=None):
         with self.records._transaction():
             evidence, repository, task_id = self._binding()
             policy = read_policy(self.records, repository)
-            self._record('estimate', receipt_id, item, cents)
+            self._record(kind, receipt_id, item, cents, evidence, expected_version)
             result = self._totals(evidence)
             limit = policy.get(RUN_LIMIT)
             if limit is None or not _eligible(evidence):
@@ -145,5 +191,5 @@ class SpendingRun:
         """Journal an already incurred observation, independently of limits, pin holds or estimates."""
         with self.records._transaction():
             evidence, _, _ = self._binding()
-            self._record('actual', receipt_id, item, cents)
+            self._record('actual', receipt_id, item, cents, evidence)
             return self._totals(evidence)

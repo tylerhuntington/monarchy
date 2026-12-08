@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
+from threading import Barrier
 import tempfile
 import unittest
 
@@ -52,6 +53,74 @@ class SpendingTests(unittest.TestCase):
                       'relabel-environment', 'missing-identity', 'unbound-identity', 'negative', 'boolean',
                       'decimal', 'text', 'negative-actual', 'boolean-actual', 'decimal-actual', 'text-actual'):
             self.assertIn('error', rows[label], label)
+
+    def test_forecast_corrections_and_reopened_history(self):
+        rows = {row['claim']: row['result'] for row in witness(self.path)}
+        self.assertEqual(rows['original-binding'], {'cents': 2714, 'version': 0})
+        for label in ('environment-inclusive', 'binding-down', 'trusted-down', 'high-replay-after-reopen'):
+            self.assertEqual((rows[label]['decision'], rows[label]['expected_total_cents']),
+                             ('within-run-ceiling', 2713), label)
+        for label in ('new-high', 'trusted-up', 'revision-replay'):
+            self.assertEqual((rows[label]['decision'], rows[label]['expected_total_cents']),
+                             ('human-decision-required', 2714), label)
+        self.assertIn('error', rows['stale-after-reopen'])
+        floor = rows['actual-floor']
+        self.assertEqual((floor['estimate_cents'], floor['actual_cents'], floor['expected_total_cents']),
+                         (2702, 2714, 2716))
+        self.assertEqual(rows['distinct-run'], rows['distinct-after-revisions'])
+
+    def test_forecast_revision_conflicts_and_ordinary_cap(self):
+        with RoyaltyRecords(self.path) as records:
+            pin_fixture(records, PROFILE['settings'])
+            records.create_task('build', PROJECT, 'worker')
+            run = bind_activity(records, 'opal', 'build', kind='ordinary', synthetic_data=True,
+                                lifetime_estimates={'ink': 138})
+            peer = bind_activity(records, 'ochre', 'build', kind='ordinary', synthetic_data=True,
+                                 lifetime_estimates={'ink': 138})
+            self.assertEqual(run.forecast('ink'), dict(cents=138, version=0))
+            self.assertFalse(run.estimate('low', 'ink', 1)['within_task_ceiling'])
+            with self.assertRaises(Conflict):
+                run.revise_forecast('revision', 'ink', 1, expected_version=0)
+            decision = run.revise_forecast('revision', 'ink', 1, expected_version=1)
+            self.assertEqual((decision['decision'], decision['task_expected_total_cents'],
+                              decision['within_task_ceiling']), ('general-task-policy', 139, False))
+            for target, item, cents, version in [(peer, 'ink', 1, 1), (run, 'tiles', 1, 1),
+                                                 (run, 'ink', 2, 1), (run, 'ink', 1, 2)]:
+                with self.assertRaises(Conflict):
+                    target.revise_forecast('revision', item, cents, expected_version=version)
+            for method in (run.actual, run.estimate):
+                with self.assertRaises(Conflict):
+                    method('revision', 'ink', 1)
+            with self.assertRaises(Conflict):
+                run.revise_forecast('missing', 'tiles', 1, expected_version=0)
+            self.assertEqual(run.forecast('ink'), dict(cents=1, version=2))
+            self.assertEqual(run.revise_forecast('revision', 'ink', 1, expected_version=1), decision)
+
+    def test_concurrent_forecast_corrections(self):
+        with RoyaltyRecords(self.path) as records:
+            pin_fixture(records, PROFILE['settings'])
+            records.create_task('t', PROJECT, 'worker')
+            bind_activity(records, 'opal', 't', kind='synthetic-test', synthetic_data=True,
+                          lifetime_estimates={'ink': 2714})
+        ready = Barrier(2)
+        def correct(amount):
+            with RoyaltyRecords(self.path) as records:
+                run = SpendingRun(records, 'opal')
+                seen = run.forecast('ink')
+                ready.wait(timeout=10)
+                try:
+                    return run.revise_forecast(str(amount), 'ink', amount, expected_version=seen['version'])
+                except Conflict:
+                    return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(correct, (2713, 2715)))
+        winners = [result for result in outcomes if result is not None]
+        self.assertEqual(len(winners), 1)
+        amount = winners[0]['expected_total_cents']
+        with RoyaltyRecords(self.path) as records:
+            run = SpendingRun(records, 'opal')
+            self.assertEqual(run.forecast('ink'), dict(cents=amount, version=1))
+            self.assertEqual(run.revise_forecast(str(amount), 'ink', amount, expected_version=0), winners[0])
 
     def test_native_cli_validation_and_explain(self):
         profile = self.path.with_suffix('.json')

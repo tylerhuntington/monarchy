@@ -32,7 +32,7 @@ def witness(path):
             result = method(*args, **kwargs)
         except RecordError as error:
             result = {'error': str(error)}
-        return {'claim': label, 'method': method.__name__, 'args': args, 'result': result}
+        return {'claim': label, 'method': method.__name__, 'args': args, 'kwargs': kwargs, 'result': result}
 
     with RoyaltyRecords(path) as records:
         pin_fixture(records, PROFILE['settings'])
@@ -74,7 +74,14 @@ def witness(path):
             ('missing-lifetime', {'lifetime_estimates': None}), ('mixed-data', {'synthetic_data': False}),
         ]:
             activity = bind(label, 'environment', **{**env, **changes})
+            if label == 'qualified-environment':
+                yield observe('environment-inclusive', activity.estimate, 'env-delivery', 'delivery', 3)
             yield observe(label, activity.estimate, label, 'delivery', 4)
+        revised = bind('forecast-run', lifetime_estimates={'tiles': 2714})
+        yield observe('original-binding', revised.forecast, 'tiles')
+        yield observe('binding-down', revised.revise_forecast, 'binding-down', 'tiles', 2713, expected_version=0)
+        yield observe('new-high', revised.estimate, 'high-proposal', 'tiles', 2714)
+        yield observe('trusted-down', revised.revise_forecast, 'verified-down', 'tiles', 2713, expected_version=2)
         yield observe('relabel-environment', bind, 'admin')
         yield observe('missing-identity', bind, '')
         yield observe('unbound-identity', SpendingRun(records, 'unseen').estimate, 'unseen', 'ink', 1)
@@ -88,6 +95,15 @@ def witness(path):
         yield observe('cross-kind-replay', run.estimate, 'invoice', 'tiles', 3001)
         yield observe('cross-run-replay', SpendingRun(records, 'ochre-run').actual, 'invoice', 'tiles', 3001)
         yield observe('estimate-replay-after-reopen', run.estimate, 'second', 'tiles', 2713)
+        revised = SpendingRun(records, 'forecast-run')
+        yield observe('high-replay-after-reopen', revised.estimate, 'high-proposal', 'tiles', 2714)
+        yield observe('stale-after-reopen', revised.revise_forecast, 'stale', 'tiles', 1, expected_version=2)
+        yield observe('trusted-up', revised.revise_forecast, 'verified-up', 'tiles', 2714, expected_version=3)
+        yield observe('revision-replay', revised.revise_forecast, 'verified-down', 'tiles', 2713, expected_version=2)
+        yield observe('incurred', revised.actual, 'incurred', 'tiles', 2714)
+        yield observe('other-line', revised.estimate, 'ink-proposal', 'ink', 2)
+        yield observe('actual-floor', revised.revise_forecast, 'below-incurred', 'tiles', 2700, expected_version=4)
+        yield observe('distinct-after-revisions', SpendingRun(records, 'ochre-run').estimate, 'separate', 'tiles', 11)
         Preferences(records).override(RUN_LIMIT, None, project=PROJECT, owner_message='sample-disable')
         yield observe('disabled', run.estimate, 'disabled', 'tiles', 1)
 

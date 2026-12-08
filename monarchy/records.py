@@ -207,7 +207,7 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in range(10):
+                if version not in range(11):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
@@ -446,7 +446,7 @@ class RoyaltyRecords:
                 install_tables(self._connection, version)
                 from .spending import install_tables as install_spending_tables
                 install_spending_tables(self._connection, version)
-                self._connection.execute("PRAGMA user_version = 9")
+                self._connection.execute("PRAGMA user_version = 10")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()

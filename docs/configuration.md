@@ -225,12 +225,27 @@ accounting = run.actual("sample-invoice", "materials", 19)
 
 `estimate` reads the current project pin and effective overrides under the same
 transaction as the observation. Held or missing policy blocks a forecast decision.
-For each stable item, send its entire expected lifetime cost on revision,
-including incurred costs. Give every additional line its own stable item ID. The journal retains the
-highest forecast for each item. The expected total sums the greater of that
-forecast and accumulated actuals for each item. A downward revision therefore
-cannot release capacity. Record each incurred amount with `actual`, including
-overruns and observations made during a policy hold.
+Give each cost item its own stable ID. An ordinary `estimate` proposes a whole
+lifetime cost, including incurred costs. It can raise the outstanding forecast.
+To correct an existing line, the trusted adapter reads `run.forecast(item)`,
+verifies the new whole-line amount against that observation, and calls
+`run.revise_forecast(receipt_id, item, cents, expected_version=observed["version"])`.
+Only the trusted forecaster may select this operation. Keep requests on the
+`estimate` path. The version belongs to that activity and item.
+
+A correction replaces the line's previous forecast, including the original
+binding amount. The journal retains every receipt and the original inventory
+facts. Each fresh proposal or correction advances the line version. A stale
+correction raises a conflict. Read the line again and verify that the correction
+still applies before issuing a new observation. An exact retry with the original
+receipt and predecessor returns the current decision.
+
+The expected total sums the greater of the current forecast and accumulated
+actuals for each line. A lower forecast can therefore bring a run back within
+its ceiling while preserving incurred costs. Record each incurred amount with
+`actual`, including overruns and observations made during a policy hold.
+Opening an older journal upgrades it atomically. Existing estimate receipts and
+binding amounts keep their original high-water value until a trusted revision.
 
 A qualifying total at or below the ceiling returns `within-run-ceiling`. Above
 it, `human-decision-required` identifies the configured approver and seat. A
