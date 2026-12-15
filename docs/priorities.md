@@ -40,6 +40,10 @@ native session's pool and held writer reservations inside the journal
 transaction. Unmapped reservations count conservatively. Builder caps, branch
 custody and the existing one-minute fresh backlog read still apply. The native
 callback and GitHub read are separate observations from the journal transaction.
+Delivery refill accounts for occupied sessions and retained reservations in
+each pool before reserving review, rework or new work. A native terminal
+receipt releases only that native attempt. A held writer reservation continues
+to count until the journal observes its release.
 
 ## Dispatcher receipt boundary
 
@@ -106,6 +110,19 @@ receipt survives a later acceptance. Conflicting content for a keyed receipt or
 native attempt raises a conflict and records a private conflict file. A later
 matching terminal releases only its attempt. Writer reservation release has its
 own journal evidence gate.
+
+When ranking is configured, observing both acceptance and terminal status for
+a run triggers a saved refill for its pool. Ready items stay on the board while
+all lanes in their pool are occupied. Selection checks capacity before choosing
+a candidate. Completion refreshes the queue from current source and operator
+directives. It does not start a worker or mark the tracked item done.
+
+Use the same global `--state PATH` on the receiver and on manual refills for
+a project with a reviewed pin. A saved refill includes its run ID in the
+acknowledgment. A stale or incomplete source returns `refill.status=deferred`
+and keeps the receipt. Refresh the source and retry the same envelope. The
+queue records which completed native runs it covers, so a retry after a
+successful save leaves that run and its stabilization history intact.
 
 `priorities --home DIR init` initializes a new registry explicitly. `lanes.json`
 contains immutable keyed receipts, their digest and the checked projection,
@@ -266,7 +283,10 @@ Start with an empty automatic region. Preserve the markers as separate lines.
 
 Outside the region the operator can write, for example,
 `<!-- priority issue:2 pin=1 go -->`, `<!-- priority issue:3 skip until=2030-06-01 -->`
-or `<!-- priority pull-request:7 level=2 -->`. Directives also accept hold,
+or `<!-- priority pull-request:7 level=2 -->`. For grouped work the newest
+filed member with a position directive sets the position. The newest member
+with a level, promotion or demotion sets the level adjustment. Holds and skips
+on any member apply to the group. Directives also accept hold,
 promote and demote. Expired directives are annotated. Refills preserve manual
 ordering, notes and history. Only the marked region and explicitly owned
 `- (auto) ` lines under the waiting heading are rendered. Review the preview
@@ -284,8 +304,8 @@ while editing. A non-cooperating editor can race the final filesystem rename.
 
 At startup or after operator edits, refresh the source and run `validate`,
 `refill`, then `render`. After operator-confirmed completion refresh evidence
-and repeat. On a freed lane run `refill --pool local` or `refill --pool guest`
-after ingesting its terminal receipt. The reported `validation_minutes` and
+and repeat. The dispatcher refreshes the completed pool on receipt.
+Use `refill --pool local` or `refill --pool guest` for an explicit refresh. The reported `validation_minutes` and
 `refresh_hours` default to 60 and 4. They describe the cadence for a separately
 authorized host scheduler. Offline tests exercise the receiver and journal
 contracts. Qualification on native hosts and a live GitHub schema is separate.

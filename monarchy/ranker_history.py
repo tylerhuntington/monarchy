@@ -116,6 +116,6 @@ def acceptance(item, verdict, settings):
         nearest = min(history,key=lambda c:abs((instant(c['at'])-event).total_seconds()))
         reason = clean(nearest['body'],policy)
         missing = matches(policy.get('deployed_env',ENV),reason) and matches(r'no record|missing|no .*check|not (yet )?(verified|accepted)',reason)
-    if remaining or (requirements(item,merge,policy) and not records) or missing:
+    if remaining or (env and not records) or missing:
         return 'deployed-acceptance',[],remaining,merge
     return ('finish-remaining' if reopened else 'verify-close'),[],[],merge

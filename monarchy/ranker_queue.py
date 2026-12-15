@@ -42,7 +42,7 @@ def refill(report,settings,prior,pool=None):
         m = memory.setdefault(r['key'],{})
         target = r['level']
         old = m.get('level',target)
-        if target==old or r['path'] or r['position']:
+        if target==old or r['path'] or r['position'] or r['level_directive']:
             m.pop('pending',None)
         else:
             if m.get('pending')!=target:
@@ -53,7 +53,9 @@ def refill(report,settings,prior,pool=None):
                 m.pop('pending',None)
         m['level']=r['level']
     p1=sorted((r for r in ready if r['level']==1),key=ordered)
-    for r in p1[sum(capacity.values()):]:
+    auto = [r for r in p1 if not r['level_directive']]
+    remaining = max(0, sum(capacity.values()) - (len(p1) - len(auto)))
+    for r in auto[remaining:]:
         r['level']=2
         r['overflow']=True
     ready.sort(key=lambda r:(r['position'] or 99,r['level'],not r.get('overflow',False),ordered(r)))
@@ -70,10 +72,9 @@ def refill(report,settings,prior,pool=None):
         if r['level']==2:
             memory[r['key']].setdefault('top30',report['as_of'])
     by_key = {r['key']:r for r in ready}
-    def available(k):
-        p=by_key[k]['pool']
-        return report['occupied'][p]<capacity[p]
-    order = [k for k in by_key if available(k)]
+    # Ready work stays visible behind an occupied lane. Selection separately
+    # qualifies its window against current capacity before calling refill.
+    order = [k for k, row in by_key.items() if capacity[row['pool']] > 0]
     limit = max(0,10-len(report['active']))
     queue = [k for k in previous if k in order][:limit]
     causes={}
@@ -100,7 +101,7 @@ def refill(report,settings,prior,pool=None):
             causes[k]=causes[weakest]=['rank or explicit directive displaced incumbent']
             queue[queue.index(weakest)] = k
             changes += 1
-    floors = {p:capacity[p]+1 if report['occupied'][p]<capacity[p] else 0 for p in POOLS}
+    floors = {p:capacity[p]+1 if capacity[p] else 0 for p in POOLS}
     shortages = {}
     for p,floor in floors.items():
         count = sum(by_key[k]['pool']==p for k in queue)
@@ -109,7 +110,8 @@ def refill(report,settings,prior,pool=None):
                 break
             if k in queue or by_key[k]['pool']!=p:
                 continue
-            victims = [v for v in queue if by_key[v]['pool']!=p and not by_key[v]['position'] and
+            victims = [v for v in queue if by_key[v]['pool']!=p and not by_key[v]['position']
+                       and not by_key[v]['path'] and not by_key[v]['level_directive'] and
                        sum(by_key[j]['pool']==by_key[v]['pool'] for j in queue)>floors[by_key[v]['pool']]]
             if not victims:
                 break
@@ -135,7 +137,7 @@ def refill(report,settings,prior,pool=None):
         fair = [k for k in order if (k not in queue or k==queue[-1]) and by_key[k]['level']==2 and memory[k].get('top30')
                 and (by_key[k]['pool']==last['pool'] or
                      sum(by_key[j]['pool']==last['pool'] for j in queue)>floors[last['pool']])]
-        if fair and last['level']>=2 and not last['position']:
+        if fair and last['level']>=2 and not (last['position'] or last['path'] or last['level_directive']):
             winner=min(fair,key=lambda k:(memory[k]['top30'],order.index(k)))
             if winner!=queue[-1]:
                 causes[winner]=causes[queue[-1]]=['longest waiting P2']
@@ -147,8 +149,8 @@ def refill(report,settings,prior,pool=None):
     pending = [r['key'] for r in sorted(candidates,key=ordered) if r['flags']]
     report['floor_reasons'] = {p:'insufficient eligible work or remaining visible positions' for p in shortages}
     for p in POOLS:
-        if report['occupied'][p]>=capacity[p]:
-            report['floor_reasons'][p]='pool capacity occupied or disabled'
+        if not capacity[p]:
+            report['floor_reasons'][p]='pool disabled'
     report['preemption_review']=[r['key'] for r in ready if r['path'] and
                                   report['occupied'][r['pool']]>=capacity[r['pool']] and
                                   any(a['pool']==r['pool'] for a in report['active'])]

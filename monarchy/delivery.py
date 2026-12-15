@@ -341,17 +341,17 @@ class Delivery:
             (_payload(lane), project, lane['number']),
         )
 
-    def _capacity(self, project, lanes, occupied):
-        # Session census and journal reservations may describe the same worker. A selected
-        # writer can already have a prepared journal reservation before its native readback.
-        keys = set(occupied)
+    def _reserved_slots(self, project, lanes):
+        # A selected writer can already hold a journal reservation before its
+        # native readback. Match that reservation to the delivery candidate.
+        slots = {}
         custody = {}
         for row in self.db.execute(
             "SELECT session_id, payload, branch_ref FROM dispatch_reservations "
             "WHERE project=? AND state='held'",
             (project,),
         ):
-            keys.add(row['session_id'])
+            slots.setdefault(row['session_id'], None)
             custody[row['branch_ref']] = (
                 json.loads(row['payload']).get('candidate_id'),
                 row['session_id'],
@@ -364,12 +364,14 @@ class Delivery:
                     and writer[0] == lane['candidate_id']
                     and lane['state'] in {'selected', 'running'}
                 ):
-                    keys.add(writer[1])
+                    key = writer[1]
                 else:
-                    keys.add(
-                        lane['session'] or lane.get('dispatch_session') or ('reserved', lane['number'])
-                    )
-        return len(keys)
+                    key = lane['session'] or lane.get('dispatch_session') or ('reserved', lane['number'])
+                slots[key] = lane.get('pool')
+        return slots
+
+    def _capacity(self, project, lanes, occupied):
+        return len(set(occupied).union(self._reserved_slots(project, lanes)))
 
     def state(self, project):
         project = project_name(project)
@@ -539,6 +541,7 @@ class Delivery:
         if config.get('ranking.home',{}).get('value') and len(inventory)!=len(source['items']):
             raise Conflict('delivery journal requires unique GitHub tracking numbers per project')
         holds = {}
+        ranked_window = {}
         if snapshot is not None:
             seen_at = datetime.fromisoformat(_at(snapshot.get('observed_at')))
             if (
@@ -548,6 +551,8 @@ class Delivery:
             ):
                 raise Conflict('reconciliation needs a fresh inventory read')
             initial = select(snapshot, config, facts)
+            if initial['candidate']:
+                ranked_window = initial['candidate']['selection'].get('ranking', {})
             holds = {h['reference']['number']: set(h['reasons']) for h in initial['held']}
         coverage = req.get('coverage', {'scope': 'window'})
         if coverage != {'scope': 'window'}:
@@ -719,7 +724,13 @@ class Delivery:
                 )
                 self._save(project, lane)
         cap = grant['payload']['builder_cap']
-        free = max(0, cap - self._capacity(project, lanes, occupied))
+        slots = self._reserved_slots(project, lanes)
+        free = max(0, cap - len(set(occupied).union(slots)))
+        pool_free = {}
+        pool_slots = []
+        if config.get('ranking.home', {}).get('value'):
+            from .priorities import delivery_pool_slots
+            pool_free, pool_slots = delivery_pool_slots(config, slots, occupied)
         selected = []
         # Already accepted return obligations take precedence over new starts. Among returns use
         # project selection order, current priority and size, then the original item number.
@@ -752,6 +763,17 @@ class Delivery:
                 and lane['grant'] == grant['grant_id']
                 and lane['capability'] not in pending
             ):
+                pool = lane.get('pool')
+                if pool_free:
+                    # A lane created before ranked placement can acquire its
+                    # pool from the qualified current item on its first return.
+                    if not pool:
+                        for key in (f"pull-request:{lane.get('pr')}", f"{lane['kind']}:{lane['number']}"):
+                            pool = ranked_window.get(key, {}).get('pool')
+                            if pool:
+                                break
+                    if pool not in pool_free or pool_slots.count(pool) + pool_slots.count(None) >= pool_free[pool]:
+                        continue
                 if lane['state'] == 'rework' and not self._refresh_candidate(
                     project, lane, snapshot, config, facts
                 ):
@@ -763,8 +785,11 @@ class Delivery:
                     wake=req['wake'],
                     event=req['event'],
                 )
+                if pool:
+                    lane['pool'] = pool
                 self._save(project, lane)
                 selected.append(lane['number'])
+                pool_slots.append(pool)
                 free -= 1
         numbers = {n for lane in lanes for n in _identities(lane, graph)}
         branches = {
@@ -786,7 +811,6 @@ class Delivery:
                 or capabilities.get(str(fact['reference']['number']), capability) in pending
             ):
                 fact['ownership'] = 'owned'
-        pool_slots = [lane.get('pool') for lane in self._lanes(project) if lane['state'] in CHARGED]
         while True:
             result = (
                 select(snapshot, config, facts)
@@ -811,7 +835,7 @@ class Delivery:
             if ranked is not None:
                 placement=ranked[candidate['kind']+':'+str(number)]
                 pool=placement['pool']
-                if pool_slots.count(pool)+pool_slots.count(None)>=placement['free']:
+                if pool_slots.count(pool)+pool_slots.count(None)>=min(pool_free[pool], placement['free']):
                     continue
                 pool_slots.append(pool)
             branches.add('refs/heads/' + candidate['branch'])

@@ -68,9 +68,11 @@ def graph(items, now, settings):
         for n in i.get('blockedBy', []):
             add(k, f'issue:{_number(n)}', 1, True)
         if k.startswith('pull-request:'):
+            base_repo = i.get('baseRepository', i['repository'])
             for other,p in items.items():
+                head_repo = p.get('headRepository', p['repository'])
                 if (p['state']=='OPEN' and p.get('head') and p['head']==i.get('base')
-                        and p.get('headRepository',p['repository'])==i.get('baseRepository',i['repository'])):
+                        and base_repo and head_repo and _repo(head_repo) == _repo(base_repo)):
                     add(k, other, 1, True)
             evidence_only=i['state']=='MERGED' and match(settings.get('acceptance_history',{}).get(
                 'evidence_only_pr_title',EVIDENCE_ONLY),clean(i['title'],settings.get('acceptance_history',{})).strip())
@@ -84,7 +86,7 @@ def graph(items, now, settings):
             dated.extend((sentence,c['at']) for sentence in re.split(r'[.\n;!?]',clean(c['body'],settings.get('acceptance_history',{})))
                          if match(r'acceptance|cleanup|pending #|until #',sentence))
         for text,at in dated:
-            for sentence in re.split(r'[.\n;!?]', local_text(clean(text,settings.get('acceptance_history',{})),i['repository'])):
+            for sentence in re.split(r'[.\n;!?]', clean(local_text(text,i['repository']),settings.get('acceptance_history',{}))):
                 for n in local_refs(sentence):
                     refs = numbers[n]
                     source = refs[0] if len(refs)==1 else f'unresolved:{n}'
@@ -429,6 +431,11 @@ def systemic_steps(items,settings):
             for step,prs in sorted(failures.items()) if len(prs)>=3}
 
 
+def confirmed_work(verdict, work, now):
+    return (verdict.get('confirmed_type') == work and verdict.get('evidence') and verdict.get('at')
+            and 0 <= (now - instant(verdict['at'])).total_seconds() <= 300)
+
+
 def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
     items = normalize(source)
     repo = _repo(source['repository'])
@@ -479,6 +486,8 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             reasons[k].append('current-ownership')
         if k in frozen:
             reasons[k].append('active')
+    p0_items = {k for k in items if 'operator-p0' in reasons[k]}
+    p0_work = p0_items.union(pr for issue in p0_items for pr in vehicles.get(issue, []))
     outgoing = defaultdict(dict)
     for target,links in edges.items():
         for dep,(confidence,_) in links.items():
@@ -536,6 +545,16 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             if (member_verdict.get('evidence') and member_verdict.get('at') and
                     0 <= (now-instant(member_verdict['at'])).total_seconds() <= 300):
                 member_flags-=set(member_verdict.get('confirmed_flags',[])) & {'check-hold','check-owner','triage-gate'}
+            if k != vehicle and items[k]['kind'] == 'issue':
+                # Grouping keeps the older issue's acceptance obligations. A
+                # current verdict for the vehicle only covers its own digest.
+                member_work, pending, _, member_merge = acceptance(items[k], member_verdict, settings)
+                member_flags.update(pending)
+                if member_merge and not confirmed_work(member_verdict, member_work, now):
+                    member_flags.add('check-verdict')
+                if member_work == 'deployed-acceptance' and not serving(items[k], member_merge, now, settings):
+                    member_flags.add('waits-on-deploy')
+                    group_notes.append(f"waits on deploy of #{member_merge['number']}")
             group_flags.update(member_flags)
             group_notes.extend(notes[k])
             labels.update(l.lower() for l in items[k]['labels'])
@@ -554,12 +573,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             group_flags.add('stale-or-partial-source')
         if not all(items[k]['historyComplete'] for k in members):
             group_flags.add('history-incomplete')
-        if typ in ('verify-close','deployed-acceptance','finish-remaining'):
-            if verdict.get('confirmed_type')!=typ:
-                group_flags.add('check-verdict')
-        current = bool(verdict.get('evidence') and verdict.get('at') and
-                       0 <= (now-instant(verdict['at'])).total_seconds() <= 300)
-        if typ in ('verify-close','deployed-acceptance','finish-remaining') and not current:
+        if merge and not confirmed_work(verdict, typ, now):
             group_flags.add('check-verdict')
         rule_type=typ
         if typ=='verify-close' and 'check-verdict' in group_flags:
@@ -586,7 +600,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
                     weights[k]=value
         def dependent_value(k):
             j = items[k]
-            p0 = 'operator-p0' in reasons[k] or any('operator-p0' in reasons.get(key,[]) for key in vehicles if k in vehicles[key])
+            p0 = k in p0_work
             if set(reasons[k])-{'operator-p0','active','epic-container'}:
                 return 0
             weight = 5 if p0 else 2 if k in frozen or k.startswith('pull-request:') else .5
@@ -594,7 +608,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         bv = sum(v*dependent_value(k) for k,v in weights.items())
         parents=[items['issue:'+str(items[k]['parent'])] for k in members
                  if 'issue:'+str(items[k].get('parent')) in items]
-        path = any('operator-p0' in reasons[k] for k in weights) or any(
+        path = bool(p0_work.intersection(weights)) or any(
             'operator-p0' in reasons[item_key(parent)] for parent in parents)
         systemic = bool(labels & {'systemic','systemic-blocker'}) or any(
             set(members).intersection(step['prs']) for step in pr_steps.values()) or any(
@@ -630,7 +644,12 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         level = 1 if path or frozen.intersection(weights) or bv>=4 or systemic or (
             prs and finish>=17 and parts['V']>=8) else 2 if (
             prs or typ!='build' or reports or labels & {'security','bug'} or bv or endorsed) else 3
-        d = directives[anchor]
+        # The newest filing resolves conflicting rank instructions. An
+        # instruction on an older member still applies when none supersedes it.
+        d = next((directives[k] for k in reversed(members)
+                  if {'level', 'promote', 'demote'}.intersection(directives[k])), {})
+        position = next((directives[k]['position'] for k in reversed(members)
+                         if 'position' in directives[k]), None)
         level = d.get('level',max(1,min(3,level-d.get('promote',0)+d.get('demote',0))))
         pool = 'guest' if typ!='deployed-acceptance' and not reports and not labels & {'security','sensitive','local-only'} and all(
             items[k].get('guestSafe') is True and not endpoint(items[k],settings) for k in members) else 'local'
@@ -655,7 +674,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
                          total=sum(parts.values()),stage1=bool(merge or 'acceptance-history-incomplete' in extra),rule_work='blocked' if blocked_acceptance else rule_type,work='blocked' if blocked_acceptance else typ,flags=sorted(group_flags),reasons=sorted(excluded),
                          notes=group_notes,blockers=sorted(blockers),dependents=weights,BV=bv,
                          digest=content,merge_number=merge['number'] if merge else None,digests={k:digests[k] for k in members},steps=steps,path=bool(path),
-                         oldest=items[members[0]]['createdAt'],position=d.get('position'),
+                         oldest=items[members[0]]['createdAt'],position=position,level_directive=bool(d),
                          parent=i.get('parent'),sibling=i.get('siblingOrder'),title=i['title']))
     dispositions = {}
     for k,i in items.items():

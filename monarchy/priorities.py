@@ -89,6 +89,21 @@ def reviewed_batches(store):
     return reviewed
 
 
+class StaleRankingSource(Conflict):
+    """A receipt can be acknowledged while refill awaits fresh source."""
+
+
+def completed_pools(attempts, project):
+    """Stable across receipt order, heartbeats and retries of a completed run."""
+    finished = {pool: [] for pool in POOLS}
+    for attempt in attempts:
+        if attempt['project'] == project and attempt['accepted'] and attempt['terminal']:
+            finished[attempt['pool']].append(
+                [attempt[key] for key in ('origin', 'environment', 'thread', 'run')]
+            )
+    return {pool: digest(sorted(runs)) for pool, runs in finished.items() if runs}
+
+
 def report(store, *, at=None,pool=None,save=False,window=None,config=None):
     settings,source,registry=inputs(store)
     if config is not None:
@@ -121,6 +136,7 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
     if window is not None:
         native,permitted,held,continuation = window
         items=normalize(source)
+        native_scope = {item_key(item) for item in native['items']}
         if continuation:
             from .backlog_selection import owns_open_links
             # Returning to an owned PR through its granted issue keeps the issue identity.
@@ -131,10 +147,15 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
             for row in data['rows']:
                 if owned and row['key']==pr and issue in row['members'] and issue in permitted and (
                         items[pr].get('revision')==continuation['head'] and items[pr].get('head')==continuation['branch']):
+                    native_scope.add(pr)
                     row.update(key=issue,digest=row['digests'][issue])
         blocked = {item_key(h['reference']) for h in held if set(h['reasons'])-{'existing-open-pr'}}
         for row in data['rows']:
-            if row['key'] not in permitted or blocked.intersection(row['members']):
+            placement = row['pool']
+            if data['occupied'][placement] >= settings['capacity'][placement]:
+                row['reasons'].append('pool-capacity')
+            if (row['key'] not in permitted or blocked.intersection(row['members'])
+                    or not native_scope.issuperset(row['members'])):
                 row['reasons'].append('selection-scope-or-custody')
         # A ranked fact is valid only for the native content in this selection window.
         for n in native['items']:
@@ -151,13 +172,18 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
     refill(data,settings,prior,pool)
     if save:
         if not data['fresh']:
-            raise Conflict('incomplete or stale ranking source; previous queue retained')
+            raise StaleRankingSource('incomplete or stale ranking source; previous queue retained')
         store.save('hold-cache.json',cache)
         receipt=digest(data)
         name='run-'+receipt+'.json'
         if not store.path(name).exists():
             store.save(name,data)
-        store.save('queue.json',{k:data[k] for k in ('queue','memory')} | {'run':receipt})
+        completed = completed_pools(lanes, settings['project'])
+        if pool:
+            completed = prior.get('completed_pools', {}) | {pool: completed.get(pool)}
+        store.save('queue.json', {k: data[k] for k in ('queue', 'memory')} | {
+            'run': receipt, 'completed_pools': completed, 'pinned': config is not None,
+        })
     return data,settings,source
 
 
@@ -190,9 +216,29 @@ def selection_order(config,snapshot,eligible,held,continuation, *, at=None):
             row=next((r for r in data['rows'] if k in r['members']),None)
             reasons=sorted(set(row['reasons']+row['flags'])) if row else []
             if row and 'waits-on-deploy' in reasons:
-                reasons.append('waits on deploy of #'+str(row['merge_number']))
+                reasons.extend(note for note in row['notes'] if note.startswith('waits on deploy of #'))
             positions[k]={'held':reasons or ['ranker-not-ready']}
     return positions
+
+
+def delivery_pool_slots(config, reservations, census):
+    """Account for the native registry, census and retained delivery or writer slots."""
+    store = Store(config['ranking.home']['value'])
+    with store.lock():
+        settings = store.read('ranking.json')
+        free = dict(settings['capacity'])
+        sessions = settings['sessions']
+        active_threads = set()
+        for attempt in store.lanes()['attempts']:
+            if attempt['project'] == settings['project'] and attempt['active']:
+                free[attempt['pool']] -= 1
+                active_threads.add((attempt['thread'], attempt['pool']))
+    slots = [pool or sessions.get(session) for session, pool in reservations.items()]
+    # A census entry for the same native session is another observation of
+    # occupancy. Reservations remain charged until their own release receipt.
+    slots.extend(sessions.get(session) for session in census if session not in reservations
+                 and (session, sessions.get(session)) not in active_threads)
+    return free, slots
 
 
 def placement(records,task,candidate, *, reservation=None):
@@ -209,7 +255,8 @@ def placement(records,task,candidate, *, reservation=None):
         if settings['sessions'].get(task['owner'])!=pool:
             raise Conflict('native assignment differs from candidate pool')
         lanes=[a for a in store.lanes()['attempts'] if a['active'] and a['project']==settings['project'] and a['pool']==pool]
-    if any(a['repository']==candidate['repository'] and item_key(a) in chosen['group'] for a in lanes):
+    if any(a['repository'] == candidate['repository'] and
+           any(item_key(member) in chosen['group'] for member in a.get('members', [a])) for a in lanes):
         raise Conflict('a group member already has an accepted native attempt')
     occupied=len(lanes)
     for r in records._connection.execute("SELECT reservation_id,session_id FROM dispatch_reservations "
@@ -251,6 +298,45 @@ def register(commands):
         sub.add_argument('--stdin',action='store_true',required=True)
 
 
+def project_config(store, state):
+    if state:
+        from .preferences import Preferences
+        from .records import RoyaltyRecords
+        with RoyaltyRecords(state) as records:
+            return Preferences(records).require_current(store.read('ranking.json')['repository'])['config']
+
+
+def observe_completion(store, origin, events, state):
+    ack = store.observe(origin, events)
+    if not events or not store.path('ranking.json').exists():
+        return ack
+    project = store.read('ranking.json')['project']
+    observed_runs = {(e['environment'], e['thread'], e['run']) for e in events
+                     if e['project'] == project and e['event'] != 'heartbeat'}
+    if not observed_runs:
+        return ack
+    pool = events[0]['pool']  # Store.observe validated every event against one origin.
+    config = project_config(store, state)
+    # The native observation is already durable. After an interrupted save,
+    # retrying the same envelope compares against the last committed queue.
+    with store.lock():
+        attempts = store.lanes()['attempts']
+        if not any(a['origin'] == origin and a['accepted'] and a['terminal']
+                   and (a['environment'], a['thread'], a['run']) in observed_runs for a in attempts):
+            return ack
+        completed = completed_pools(attempts, project)[pool]
+        prior = store.read('queue.json') if store.path('queue.json').exists() else {}
+        if completed == prior.get('completed_pools', {}).get(pool):
+            return ack
+        if prior.get('pinned') and config is None:
+            return dict(ack, refill={'status': 'deferred', 'reason': 'retry with project --state'})
+        try:
+            report(store, pool=pool, save=True, config=config)
+        except StaleRankingSource as exc:
+            return dict(ack, refill={'status': 'deferred', 'reason': str(exc)})
+        return dict(ack, refill={'status': 'saved', 'run': store.read('queue.json')['run']})
+
+
 def run(args):
     store=Store(args.home)
     if args.command=='dispatcher':
@@ -258,16 +344,11 @@ def run(args):
         if len(raw)>1048576:
             raise RecordError('native receipt exceeds input bound')
         data=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite)
-        return store.observe(args.origin,[data] if args.event_action=='event' else data)
+        return observe_completion(store, args.origin, [data] if args.event_action=='event' else data, args.state)
     action=args.priority_action
     if action=='init':
         return store.initialize()
-    config=None
-    if args.state and action!='lanes':
-        from .preferences import Preferences
-        from .records import RoyaltyRecords
-        with RoyaltyRecords(args.state) as records:
-            config=Preferences(records).require_current(store.read('ranking.json')['repository'])['config']
+    config = project_config(store, args.state) if action != 'lanes' else None
     with store.lock():
         if action=='lanes':
             return store.lanes()

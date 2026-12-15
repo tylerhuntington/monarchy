@@ -116,19 +116,23 @@ class Store:
         if not isinstance(events, list) or len(events) > 256:
             raise RecordError('expected a bounded set of positive observations')
         with self.lock():
-            receipts = self.lanes()['receipts']
+            previous = self.lanes()
+            receipts = dict(previous['receipts'])
             for raw in events:
                 event = validate_event(origin, raw)
                 key = event['receipt']
                 if key in receipts and receipts[key] != event:
                     self.conflict(event,'native receipt identity has conflicting content')
                 receipts[key] = event
+            acknowledged = [e['receipt'] for e in events]
+            if receipts == previous['receipts']:
+                return {'acknowledged': acknowledged, 'registry_digest': previous['digest']}
             try:
                 current = projection(receipts)
             except Conflict as exc:
                 self.conflict(events,str(exc))
             self.save('lanes.json', current)
-            return {'acknowledged':[e['receipt'] for e in events],'registry_digest':current['digest']}
+            return {'acknowledged': acknowledged, 'registry_digest': current['digest']}
 
 
 def validate_event(origin, raw):
@@ -163,7 +167,8 @@ def materialize(receipts):
         identity = {k:v for k,v in event.items() if k not in ('event','at','receipt','evidence')}
         key = digest([event[k] for k in ('origin','environment','thread','run')])
         attempt = attempts.setdefault(key, dict(identity, accepted=None, heartbeat=None, terminal=None))
-        if any(attempt[k] != v for k,v in identity.items()):
+        if (attempt.get('members') != identity.get('members')
+                or any(attempt[k] != v for k,v in identity.items())):
             raise Conflict('native attempt changed project, pool, owner or item')
         kind = event['event']
         phase = kind if kind in ('accepted','heartbeat') else 'terminal'
