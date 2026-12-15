@@ -13,8 +13,14 @@ REMAIN = (r"remains? (incomplete|unresolved|unqualified|distinct|pending|open|ou
           r"follow-?up (is )?required|ready locally|source slice|is stale|leaves?\b[^.]{0,80}\bpending|"
           r"cleanup (remains?|is pending|outstanding)")
 WORK = r"implement|code|source change|\bfix\b|build|migrat|cleanup|reconcil|port\b|scope|disposition|slice|obligation|authori[sz]ation"
-RECORD = dict(env=r"\b(staging|production)\b", rev=r"revision|\b[0-9a-f]{7,40}\b", ok=r"verified|accepted|passed")
-NEGATIVE = r"no record|stays open|reopened|gaps?|not a fresh|does not (prove|establish)|unqualified|not (yet )?(verified|accepted)"
+RECORD = dict(env=r"\b(staging|production)\b",
+              rev=r"\b(?:[0-9a-f]{7,40}|(?:revision|commit)\s*[:=]?\s+(?=[\w-]*\d)[\w-]+)\b",
+              ok=r"\b(?:verified|accepted|passed)\b")
+NEGATIVE = r"no record|stays open|reopened|gaps?|not a fresh|does not (prove|establish)|unqualified|not (yet )?(verified|accepted|passed)"
+NON_RESULT = (r"\b(?:no|not|never|without|unknown|unverified|failed|pending|missing|"
+              r"if|unless|whether|unconfirmed|cannot|local(?:ly)?)\b|n['’]t\b")
+RECORD_LINKS = set("on in at for against the with of to from revision commit was is has been deployed and "
+                   "all acceptance criteria checks tests smoke browser successfully now environment running".split())
 PICKUP = r"(?<!without )(picked up|this pickup|taking this on|claiming this|lease: own|ready locally|source slice of)"
 TRIAGE = r"retains? needs-triage until|until a current owner|for supervisor adjudication|pending (an? |the )?(approved scope|owner decision|operator decision)"
 
@@ -71,15 +77,52 @@ def requirements(item, merge, policy):
             if matches(policy.get('deployed_env',ENV),s) and matches(policy.get('deployed_acc',ACC),s)]
 
 
+def missing_check(item, policy):
+    events = [instant(t['at']) for t in item['timeline'] if t['event']=='ReopenedEvent']
+    if events and item['comments']:
+        event = max(events)
+        nearest = min(item['comments'], key=lambda c: abs((instant(c['at'])-event).total_seconds()))
+        reason = clean(nearest['body'], policy)
+        if (matches(policy.get('deployed_env', ENV), reason)
+                and matches(r'no record|missing|no .*check|not (yet )?(verified|accepted|passed)', reason)):
+            return 'production' if matches(r'\bproduction\b', reason) else 'staging'
+
+
 def endpoint(item, settings):
     if item.get('environment'):
         return item['environment']
     policy = settings.get('acceptance_history',{})
     merges = deliveries(item,policy)
+    missing = missing_check(item, policy)
+    if missing:
+        return missing
     scoped = requirements(item,merges[-1] if merges else None,policy)
     if any(matches(r'\bproduction\b',s) for s in scoped):
         return 'production'
     return 'staging' if scoped else None
+
+
+def recorded(text, env, patterns):
+    """Require an affirmative result tied to the environment and concrete revision."""
+    if matches(patterns['not'], text):
+        return False
+    for sentence in re.split(r'[.!;\n]+', text):
+        if '?' in sentence or matches(NON_RESULT, sentence):
+            continue
+        if not all(matches(patterns[k], sentence) for k in RECORD):
+            continue
+        target = r'\b'+re.escape(env)+r'\b' if env else patterns['env']
+        parts = [matches(pattern, sentence) for pattern in (target, RECORD['rev'], RECORD['ok'])]
+        if not all(parts):
+            continue
+        # Accept both "verified on staging revision web-42" and "staging
+        # revision abc1234 passed". A different subject such as lint between
+        # those facts belongs to a different result.
+        parts.sort(key=lambda part: part.start())
+        links = ' '.join(sentence[a.end():b.start()] for a,b in zip(parts, parts[1:]))
+        if RECORD_LINKS.issuperset(re.findall(r'\w+', links.lower())):
+            return True
+    return False
 
 
 def acceptance(item, verdict, settings):
@@ -102,20 +145,13 @@ def acceptance(item, verdict, settings):
     later = [(instant(c['at']),clean(c['body'],policy)) for c in history if instant(c['at'])>instant(merge['at'])]
     patterns = RECORD | {'not':NEGATIVE} | policy.get('deployed_recorded',{})
     env = endpoint(item,settings)
-    records = [at for at,text in later if all(matches(patterns[k],text) for k in RECORD) and
-               not matches(patterns['not'],text) and (env is None or matches(r'\b'+re.escape(env)+r'\b',text))]
+    records = [at for at,text in later if recorded(text, env, patterns)]
     reopened = [instant(t['at']) for t in item['timeline'] if t['event']=='ReopenedEvent'
                 and not any(at>instant(t['at']) for at in records)]
     remaining = [s for _,text in later for s in sentences(text) if matches(policy.get('remaining_scope',REMAIN),s)]
     if any(matches(policy.get('remaining_work',WORK),s) for s in remaining) or verdict.get('result') in (
             'verified-not-done','close-declined'):
         return 'finish-remaining',[],remaining+verdict.get('remaining',[]),merge
-    missing = False
-    if reopened and history:
-        event = max(reopened)
-        nearest = min(history,key=lambda c:abs((instant(c['at'])-event).total_seconds()))
-        reason = clean(nearest['body'],policy)
-        missing = matches(policy.get('deployed_env',ENV),reason) and matches(r'no record|missing|no .*check|not (yet )?(verified|accepted)',reason)
-    if remaining or (env and not records) or missing:
+    if remaining or (env and not records) or (reopened and missing_check(item, policy)):
         return 'deployed-acceptance',[],remaining,merge
     return ('finish-remaining' if reopened else 'verify-close'),[],[],merge

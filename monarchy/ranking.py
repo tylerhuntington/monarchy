@@ -79,12 +79,9 @@ def graph(items, now, settings):
             for n in ([] if evidence_only else i.get('closes', [])):
                 vehicles[f'issue:{_number(n)}'].append(k)
         dated = [(i['body'], i.get('bodyConfirmedAt',i['createdAt']))]
-        recent = i['comments'][-4:]
-        dated += [(c['body'],c['at']) for c in recent]
-        # Acceptance and cleanup prerequisites can be buried in early history.
-        for c in i['comments'][:-4]:
-            dated.extend((sentence,c['at']) for sentence in re.split(r'[.\n;!?]',clean(c['body'],settings.get('acceptance_history',{})))
-                         if match(r'acceptance|cleanup|pending #|until #',sentence))
+        # Apply the same directional cues (including configured ones) throughout
+        # acceptance history. Grouping and queue-hold prose still use text_parts.
+        dated.extend((c['body'],c['at']) for c in i['comments'])
         for text,at in dated:
             for sentence in re.split(r'[.\n;!?]', clean(local_text(text,i['repository']),settings.get('acceptance_history',{}))):
                 for n in local_refs(sentence):
@@ -257,7 +254,7 @@ def registry_check(registry, repo):
             raise RecordError('invalid dispatch restriction')
 
 
-def prose_hold(item, k, edges, items, settings):
+def prose_hold(item, k, edges, items, settings, completed):
     q=settings.get('queue_hold',{})
     exceptions=q.get('not_holds',{})
     operation=exceptions.get('operation_decision_is_gate',
@@ -272,7 +269,7 @@ def prose_hold(item, k, edges, items, settings):
         text=clean(raw,policy)
         for sentence in re.split(r'[.!?;\n]',text):
             refs=local_refs(local_text(sentence,item['repository']))
-            ended=bool(refs) and all(any(p['number']==n and complete(p) for p in items.values()) for n in refs)
+            ended=bool(refs) and completed.issuperset(refs)
             freeze=any(name.casefold() in sentence.casefold() for name in item.get('endedFreezes',[]))
             freeze_hold=match(r'\bfreeze\b.*\bhold (?:added )?until',sentence)
             if match(r'\b(?:owner|operator) approved (?:this|the) (?:PR|pull request)\b',sentence):
@@ -303,7 +300,7 @@ def prose_hold(item, k, edges, items, settings):
     return 'merge-gate'
 
 
-def hold(item,k,edges,items,reg,settings):
+def hold(item,k,edges,items,reg,settings,completed):
     reasons,notes,flags = [],[],[]
     labels = set(item['labels'])
     number = item['number']
@@ -343,7 +340,7 @@ def hold(item,k,edges,items,reg,settings):
         elif any(l.startswith('agent-blocked:') for l in labels) or 'governed-hold' in reasons:
             classification='work-hold'
         else:
-            classification=prose_hold(item,k,edges,items,settings)
+            classification=prose_hold(item,k,edges,items,settings,completed)
             if classification=='unclear':
                 flags.append('check-hold')
             if classification=='merge-gate' and q.get('retired_premerge_signoff') is True and match(
@@ -455,15 +452,18 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
     directives = {}
     cache = {}
     keys = {}
+    # A stop sentence may consult additional numbers beyond its graph edges.
+    completed = {i['number'] for i in items.values() if complete(i)}
+    completion_digest = digest(sorted(completed))
     for k,i in items.items():
         # Include all inputs affecting classification, including current blocker states.
         stack=[(p['number'],p['state'],p.get('stateReason'),p.get('headRepository')) for p in items.values()
                if p.get('head') and p['head']==i.get('base')]
-        keys[k]=digest(['hold-v2',stack,k,i.get('base'),i.get('bodyConfirmedAt',i['createdAt']),i['comments'][-4:],i.get('endedFreezes'),text_parts(i),i['labels'],settings,reg,i.get('owner'),i.get('assignees'),
+        keys[k]=digest(['hold-v3',completion_digest,stack,k,i.get('base'),i.get('baseRepository',repo),i.get('bodyConfirmedAt',i['createdAt']),i['comments'][-4:],i.get('endedFreezes'),text_parts(i),i['labels'],settings,reg,i.get('owner'),i.get('assignees'),
                         {dep:[edge,complete(items.get(dep))] for dep,edge in edges[k].items()}])
         result=(hold_cache or {}).get(keys[k])
         if result is None:
-            result=hold(i,k,edges,items,reg,settings)
+            result=hold(i,k,edges,items,reg,settings,completed)
         cache[keys[k]]=result
         reasons[k],notes[k],flags[k]=[list(v) for v in result[:3]]
         holds[k],folds[k]=result[3:]
@@ -527,6 +527,8 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             extra.append('pr-facts-unknown')
         if len(prs)>1:
             typ='consolidate'
+        vehicle_work = typ
+        member_work = dict.fromkeys(prs or [vehicle], typ)
         folder = [k for k in members if k!=vehicle and (k not in vehicles or prs and vehicle not in vehicles[k])]
         proposals = [{'member':k,'into':vehicle,'salvage':items[k]['title']} for k in folder]
         proposals += [{'member':k,'into':f"pull-request:{folds[k]}",'salvage':items[k]['title']}
@@ -548,11 +550,13 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             if k != vehicle and items[k]['kind'] == 'issue':
                 # Grouping keeps the older issue's acceptance obligations. A
                 # current verdict for the vehicle only covers its own digest.
-                member_work, pending, _, member_merge = acceptance(items[k], member_verdict, settings)
+                work, pending, remaining, member_merge = acceptance(items[k], member_verdict, settings)
+                member_work[k] = work
+                group_notes.extend(remaining)
                 member_flags.update(pending)
-                if member_merge and not confirmed_work(member_verdict, member_work, now):
+                if member_merge and not confirmed_work(member_verdict, work, now):
                     member_flags.add('check-verdict')
-                if member_work == 'deployed-acceptance' and not serving(items[k], member_merge, now, settings):
+                if work == 'deployed-acceptance' and not serving(items[k], member_merge, now, settings):
                     member_flags.add('waits-on-deploy')
                     group_notes.append(f"waits on deploy of #{member_merge['number']}")
             group_flags.update(member_flags)
@@ -575,6 +579,12 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
             group_flags.add('history-incomplete')
         if merge and not confirmed_work(verdict, typ, now):
             group_flags.add('check-verdict')
+        # Keep the filing anchor and branch. Implementation precedes acceptance.
+        # A sweep requires every member to be a verification task.
+        obligations = set(member_work.values())
+        if not prs:
+            typ = next(work for work in ('finish-remaining','build','deployed-acceptance','verify-close')
+                       if work in obligations)
         rule_type=typ
         if typ=='verify-close' and 'check-verdict' in group_flags:
             typ='deployed-acceptance'
@@ -651,16 +661,17 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
         position = next((directives[k]['position'] for k in reversed(members)
                          if 'position' in directives[k]), None)
         level = d.get('level',max(1,min(3,level-d.get('promote',0)+d.get('demote',0))))
-        pool = 'guest' if typ!='deployed-acceptance' and not reports and not labels & {'security','sensitive','local-only'} and all(
+        deployed = typ == 'deployed-acceptance' or 'deployed-acceptance' in obligations
+        pool = 'guest' if not deployed and not reports and not labels & {'security','sensitive','local-only'} and all(
             items[k].get('guestSafe') is True and not endpoint(items[k],settings) for k in members) else 'local'
         if level==3 and days(now,max((items[k].get('lastActivityAt',items[k]['createdAt']) for k in members),
                                       key=instant))>60:
             group_notes.append('idle over 60 days; review disposition')
-        if rule_type=='deployed-acceptance' and not serving(i,merge,now,settings):
+        if vehicle_work=='deployed-acceptance' and not serving(i,merge,now,settings):
             group_flags.add('waits-on-deploy')
             group_notes.append(f"waits on deploy of #{_number(merge['number'])}")
-        if typ in ('deployed-acceptance','verify-close') and verdict.get('result')=='verified-done' and merge and fresh and not excluded and not group_flags and (
-                verified(i,merge,verdict,now,settings,deployed=rule_type=='deployed-acceptance')):
+        if typ in ('deployed-acceptance','verify-close') and typ==vehicle_work and verdict.get('result')=='verified-done' and merge and fresh and not excluded and not group_flags and (
+                verified(i,merge,verdict,now,settings,deployed=vehicle_work=='deployed-acceptance')):
             policy=settings.get('acceptance_history',{})
             request=clean(i['body']+' '+' '.join(c['body'] for c in i['comments']),policy)
             batch = 'staging_acceptance' if i.get('operatorAcceptance') or match(
@@ -670,7 +681,7 @@ def analyze(source,reg,settings,lanes,now,verdicts,overrides,hold_cache=None):
                                        'environment':endpoint(i,settings),'serving_revision':verdict.get('servingRevision'),
                                        'passed':verdict['passed'],'observations':verdict.get('observations',{})}})
             excluded.add('operator-proposal')
-        rows.append(dict(key=vehicle,anchor=anchor,members=members,pool=pool,level=level,parts=parts,
+        rows.append(dict(key=vehicle,anchor=anchor,members=members,member_work=member_work,pool=pool,level=level,parts=parts,
                          total=sum(parts.values()),stage1=bool(merge or 'acceptance-history-incomplete' in extra),rule_work='blocked' if blocked_acceptance else rule_type,work='blocked' if blocked_acceptance else typ,flags=sorted(group_flags),reasons=sorted(excluded),
                          notes=group_notes,blockers=sorted(blockers),dependents=weights,BV=bv,
                          digest=content,merge_number=merge['number'] if merge else None,digests={k:digests[k] for k in members},steps=steps,path=bool(path),

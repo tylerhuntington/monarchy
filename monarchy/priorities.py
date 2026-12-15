@@ -6,7 +6,7 @@ import re
 
 from .backlog_selection import _content, _repo, _unique, _nonfinite
 from .preferences import digest
-from .ranking import analyze, item_key, normalize, POOLS
+from .ranking import analyze, confirmed_work, item_key, normalize, POOLS
 from .ranker_github import GitHubRanking
 from .ranker_queue import board, board_directives, refill
 from .ranker_store import Store, instant
@@ -119,7 +119,15 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
     for _,batch in reviewed_batches(store).values():
         for row,approved in batch.values():
             if not approved:
-                verdicts[row['digest']]={'result':'close-declined','remaining':['operator declined closure']}
+                verdict = verdicts.get(row['digest'], {})
+                remaining = verdict.get('remaining')
+                if not (verdict.get('result') == 'verified-not-done'
+                        and confirmed_work(verdict, 'finish-remaining', now)
+                        and isinstance(remaining, list) and remaining
+                        and all(isinstance(note, str) and note.strip() for note in remaining)):
+                    verdict = {'result': 'close-declined'}
+                verdicts[row['digest']] = verdict | {
+                    'remaining': ['operator declined closure', *verdict.get('remaining', [])]}
     overrides=store.read('overrides.json')
     if store.path('PRIORITIES.md').exists():
         for k,d in board_directives(store.bytes('PRIORITIES.md')).items():
@@ -171,6 +179,9 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
                         row['reasons'].append('source-binding-changed')
     refill(data,settings,prior,pool)
     if save:
+        completed = completed_pools(lanes, settings['project'])
+        if at is not None and settings['source']=='snapshot' and (config or prior.get('pinned') or completed):
+            raise Conflict('a replay clock cannot write a pinned queue or cover native completions')
         if not data['fresh']:
             raise StaleRankingSource('incomplete or stale ranking source; previous queue retained')
         store.save('hold-cache.json',cache)
@@ -178,7 +189,6 @@ def report(store, *, at=None,pool=None,save=False,window=None,config=None):
         name='run-'+receipt+'.json'
         if not store.path(name).exists():
             store.save(name,data)
-        completed = completed_pools(lanes, settings['project'])
         if pool:
             completed = prior.get('completed_pools', {}) | {pool: completed.get(pool)}
         store.save('queue.json', {k: data[k] for k in ('queue', 'memory')} | {
@@ -210,6 +220,8 @@ def selection_order(config,snapshot,eligible,held,continuation, *, at=None):
         positions[k]={'index':n,'pool':row['pool'],'work':work,'bucket':bucket,'digest':row['digest'],
                       'group':members,'capacity':settings['capacity'][row['pool']],
                       'free':settings['capacity'][row['pool']]-data['occupied'][row['pool']]}
+        if len(set(row['member_work'].values())) > 1:
+            positions[k]['member_work'] = row['member_work']
     for ref in eligible:
         k=item_key(ref)
         if k not in positions:
@@ -241,6 +253,26 @@ def delivery_pool_slots(config, reservations, census):
     return free, slots
 
 
+def ranked_assignment(candidate):
+    return candidate['selection'].get('ranking', {}).get(item_key(candidate), {})
+
+
+def held_assignments(records, project):
+    """Read the original typed group even for leases prepared before this refill."""
+    for row in records._connection.execute(
+            "SELECT reservation_id, session_id, task_id, payload FROM dispatch_reservations "
+            "WHERE project=? AND state='held'", (project,)):
+        candidate_id = json.loads(row['payload']).get('candidate_id')
+        group = set()
+        if candidate_id:
+            # Reassignment is prohibited while a writer reservation is held.
+            candidate = records.get_task(row['task_id'])['metadata']['backlog']['candidate']
+            if candidate['candidate_id'] != candidate_id:
+                raise Conflict('writer reservation differs from its bound candidate')
+            group.update(ranked_assignment(candidate).get('group', [item_key(candidate)]))
+        yield row, group
+
+
 def placement(records,task,candidate, *, reservation=None):
     """Called under the dispatch journal transaction at preparation and admission."""
     ranked=candidate['selection'].get('ranking')
@@ -254,15 +286,16 @@ def placement(records,task,candidate, *, reservation=None):
         settings=store.read('ranking.json')
         if settings['sessions'].get(task['owner'])!=pool:
             raise Conflict('native assignment differs from candidate pool')
-        lanes=[a for a in store.lanes()['attempts'] if a['active'] and a['project']==settings['project'] and a['pool']==pool]
+        lanes=[a for a in store.lanes()['attempts'] if a['active'] and a['project']==settings['project']]
     if any(a['repository'] == candidate['repository'] and
            any(item_key(member) in chosen['group'] for member in a.get('members', [a])) for a in lanes):
         raise Conflict('a group member already has an accepted native attempt')
-    occupied=len(lanes)
-    for r in records._connection.execute("SELECT reservation_id,session_id FROM dispatch_reservations "
-            "WHERE project=? AND state='held'",(candidate['repository'],)):
+    occupied=sum(a['pool']==pool for a in lanes)
+    for r, group in held_assignments(records, candidate['repository']):
         if r['reservation_id']==reservation:
             continue
+        if group.intersection(chosen['group']):
+            raise Conflict('a group member already has a held writer reservation')
         assigned=settings['sessions'].get(r['session_id'])
         if assigned is None or assigned==pool:
             # Ambiguous overlap with an accepted run counts conservatively.
@@ -352,7 +385,8 @@ def run(args):
     with store.lock():
         if action=='lanes':
             return store.lanes()
-        report_data,settings,source=report(store,at=args.at,pool=getattr(args,'pool',None),save=action=='refill',config=config)
+        report_data,settings,source=report(store,at=args.at,pool=getattr(args,'pool',None),
+                                          save=action=='refill' and args.at is None,config=config)
         if action=='render':
             if args.write_revision and not report_data['fresh']:
                 raise Conflict('stale or partial source holds board writes')

@@ -21,14 +21,20 @@ def refill(report,settings,prior,pool=None):
     sweeps = {}
     for p in POOLS:
         investigates = [r for r in candidates if r['pool']==p and r['work']=='verify-close' and not r['BV']
-                        and not r['position'] and not r['path']]
+                        and not r['position'] and not r['path'] and len(r['members']) <= 15]
         # Confirmed, dispatchable members come first. Keep one visible sweep per pool.
         investigates.sort(key=lambda r:(bool(r['flags']),ordered(r)))
         if investigates:
             confirmed=[r for r in investigates if not r['flags']]
-            group = (confirmed or investigates)[:15]
+            group = []
+            count = 0
+            for row in confirmed or investigates:
+                if count + len(row['members']) > 15:
+                    break
+                group.append(row)
+                count += len(row['members'])
             leader = dict(group[0])
-            leader.update(work='sweep',total=30+min(10,len(group)//3),
+            leader.update(work='sweep',total=30+min(10,count//3),
                           oldest=min((r['oldest'] for r in group),key=instant))
             leader['parts'] = {'sweep':leader['total']}
             sweeps[p] = {'leader':leader['key'],'members':[r['key'] for r in group],

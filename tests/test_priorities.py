@@ -910,3 +910,282 @@ class PriorityTests(unittest.TestCase):
         written=board(self.store,report,preview['revision'],True)
         self.assertIn('## Waiting on operator\n- (auto, systemic) check-x-admission failed on 3 open PRs',written['markdown'])
         self.assertEqual(written['result_revision'],board(self.store,report)['result_revision'])
+
+    def test_hold_cache_tracks_completion_beyond_first_graph_edge(self):
+        key = 'pull-request:1'
+        change = pr(1, labels=['queue:hold'], comments=[
+            comment('Do not merge until #3 is complete and #4 is verified.')])
+        done = [issue(n, state='CLOSED', stateReason='COMPLETED') for n in (3, 4)]
+        self.data([change, *done])
+        initial = self.rank(save=True)
+        self.assertIn(key, initial['queue'])
+        self.data([change, done[0], issue(4)])
+        warm = self.rank()
+        self.assertNotEqual(initial['hold_keys'][key], warm['hold_keys'][key])
+        self.assertEqual(warm['holds'][key], 'work-hold')
+        self.assertNotIn(key, warm['queue'])
+        self.store.save('hold-cache.json', {})
+        self.assertEqual(warm, self.rank())
+
+    def test_earlier_acceptance_dependencies_survive_routine_updates(self):
+        self.settings['acceptance_history'] = {'depends_on': r'needs signoff from #(\d+)'}
+        self.store.save('ranking.json', self.settings)
+        for cue in ('Depends on #1.', 'Requires #1.', 'Needs signoff from #1.',
+                    f'After https://github.com/{PROJECT}/issues/1.'):
+            with self.subTest(cue=cue):
+                target = merged(2, comments=[comment(cue, -8)] + [comment('Routine update.')] * 5)
+                self.data([issue(1), target])
+                key = digest(normalize(self.source)['issue:2'])
+                self.store.save('verdicts.json', {key: dict(confirmed_type='verify-close', at=at(), evidence='ok')})
+                self.assertEqual(self.table()['issue:2']['blockers'], ['issue:1'])
+                self.assertEqual(self.rank()['queue'], ['issue:1'])
+                self.data([issue(1, state='CLOSED', stateReason='COMPLETED'), target])
+                self.assertEqual(self.rank()['queue'], ['issue:2'])
+
+    def test_reopen_requires_an_affirmative_deployment_claim(self):
+        reopen = dict(event='ReopenedEvent', at=at(-4), actor='reviewer')
+        for text in ('Staging revision abc1234 has not passed.', 'Staging revision abc1234 never passed.',
+                     'Staging revision unknown. Local tests passed.', 'Staging revision unknown passed.',
+                     'Staging revision abc1234. Tests passed.', 'Staging revision abc1234 is unverified.',
+                     'Staging revision abc1234 is pending but local tests passed.',
+                     'Production revision abc1234 passed.', 'Staging revision abc1234, unrelated tests passed.',
+                     'Staging revision abc1234 is queued, lint passed.',
+                     'Staging revision abc1234 is live, tests passed on a laptop.',
+                     'Has staging revision abc1234 passed?'):
+            with self.subTest(text=text):
+                item = merged(1, timeline=[reopen], comments=[
+                    comment('No record of a staging check.', -4), comment(text, -2)])
+                self.data([item])
+                row = self.table()['issue:1']
+                self.assertEqual(row['rule_work'], 'deployed-acceptance')
+                self.assertIn('waits-on-deploy', row['flags'])
+        for text in ('Verified on staging revision web-42 (commit abc1234).',
+                     'Staging revision abc1234 passed. No errors.',
+                     'Staging revision abc1234 was deployed and verified.'):
+            with self.subTest(text=text):
+                self.data([merged(1, timeline=[reopen], comments=[
+                    comment('No record of a staging check.', -4), comment(text, -2)])])
+                self.assertEqual(self.table()['issue:1']['rule_work'], 'verify-close')
+
+    def test_group_preserves_older_obligations_without_sweeping_them(self):
+        current = merged(2, guestSafe=True, body='Replaces #1.', createdAt=at(-20))
+        deployed = merged(1, guestSafe=True, comments=[comment('No record of a staging check.')],
+                          timeline=[dict(event='ReopenedEvent', at=at(-1), actor='reviewer')],
+                          serving=dict(at=at(), environment='staging', revision=MERGE, ancestors=[]))
+        remaining = merged(1, guestSafe=True, comments=[comment('Cleanup remains incomplete.')])
+        for older, work, pool in ((deployed, 'deployed-acceptance', 'local'),
+                                  (remaining, 'finish-remaining', 'guest')):
+            with self.subTest(work=work):
+                self.data([older, current])
+                items = normalize(self.source)
+                self.store.save('verdicts.json', {
+                    digest(items[key]): dict(confirmed_type=kind, at=at(), evidence='confirmed')
+                    for key, kind in [('issue:1', work), ('issue:2', 'verify-close')]})
+                ranked = self.rank()
+                self.assertEqual(ranked['queue'], ['issue:2'])
+                self.assertFalse(ranked['sweeps'])
+                row = ranked['rows'][0]
+                self.assertEqual((row['work'], row['pool']), (work, pool))
+                self.assertEqual(row['member_work'], {'issue:1': work, 'issue:2': 'verify-close'})
+        self.data([deployed, issue(2, guestSafe=True, body='Replaces #1.', createdAt=at(-1))])
+        self.store.save('verdicts.json', {digest(normalize(self.source)['issue:1']): dict(
+            confirmed_type='deployed-acceptance', at=at(), evidence='confirmed')})
+        self.assertEqual(self.table()['issue:2']['pool'], 'local')
+        self.assertEqual(self.rank()['queue'], ['issue:2'])
+
+    def test_strike_retains_only_substantiated_current_follow_up(self):
+        self.data([merged(1, requiredCriteria=['export'])])
+        key = digest(normalize(self.source)['issue:1'])
+        proof = dict(confirmed_type='verify-close', result='verified-done', evidence='pass',
+                     at=at(), revision=MERGE, passed=['export'], checksPassed=True)
+        self.store.save('verdicts.json', {key: proof})
+        batch = self.rank(save=True)['batches']['verified_done'][0]
+        self.store.save('approvals.json', {'review': dict(
+            owner_receipt='strike', run=self.store.read('queue.json')['run'], kind='verified_done',
+            batch=1, batch_digest=digest(batch), approved=[], struck=['issue:1'])})
+        follow_up = dict(confirmed_type='finish-remaining', at=at(), evidence='retest',
+                         result='verified-not-done', remaining=['Fix export.'])
+        for invalid in (proof, follow_up | dict(remaining=[]), follow_up | dict(at=at(-1)),
+                        follow_up | dict(evidence=''), follow_up | dict(result=None)):
+            self.store.save('verdicts.json', {key: invalid})
+            self.assertIn('check-verdict', self.table()['issue:1']['flags'])
+            self.assertFalse(self.rank()['queue'])
+        self.store.save('verdicts.json', {key: follow_up})
+        row = self.table()['issue:1']
+        self.assertEqual(row['work'], 'finish-remaining')
+        self.assertEqual(row['notes'], ['operator declined closure', 'Fix export.'])
+        self.assertEqual(self.rank()['queue'], ['issue:1'])
+        self.assertFalse(self.rank()['batches'].get('verified_done'))
+        self.assertEqual(self.store.read('verdicts.json'), {key: follow_up})
+
+    def test_sweep_limit_counts_group_members(self):
+        self.data([merged(n, body=f'Replaces #{n-1}.' if n % 2 == 0 else '') for n in range(1, 17)])
+        self.store.save('verdicts.json', {digest(i): dict(confirmed_type='verify-close',
+            at=at(), evidence='current') for i in normalize(self.source).values()})
+        ranked = self.rank()
+        sweep = ranked['sweeps']['local']
+        members = [key for row in ranked['rows'] if row['key'] in sweep['members'] for key in row['members']]
+        self.assertEqual(len(set(members)), 14)
+        self.assertEqual(sweep['total'], 34)
+
+
+class RankedDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        import runpy
+        from monarchy.backlog import Backlog
+        from monarchy.conversation import effective_config
+        from monarchy.delivery import Delivery
+        from monarchy.records import RoyaltyRecords
+
+        example = runpy.run_path(str(Path(__file__).resolve().parents[1]/'examples/ranker-preview.py'))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.now = example['create'](tmp.name)
+        self.store = Store(tmp.name)
+        self.repo = example['REPO']
+        self.owner = example['SESSION']
+        self.source = self.store.read('snapshot.json')
+        self.snapshot = self.store.read('backlog.json')
+        self.facts = self.store.read('classifications.json')
+        self.state = self.store.root/'royalty.db'
+        self.records = RoyaltyRecords(self.state)
+        self.addCleanup(self.records.close)
+        self.config = effective_config(self.records, self.repo)
+        self.backlog = Backlog(self.records)
+        grant = self.backlog.propose(self.repo, owner_message='fixture', builder_cap=3)
+        self.records.answer_decision(grant['decision_id'], {'accept': True},
+                                     expected_revision=grant['revision'], owner_message='grant')
+        self.grant = self.backlog.apply(grant['decision_id'])['grant_id']
+        self.delivery = Delivery(self.records)
+
+    def record(self, action, **data):
+        revision = self.delivery.state(self.repo)['revision']
+        return self.delivery.record(action, dict(project=self.repo, host='test-host', revision=revision,
+            event=f'event-{revision}', wake=dict(kind='reconciliation', ref='read'), **data))
+
+    def refill(self, *occupied):
+        self.snapshot['observed_at'] = datetime.now(timezone.utc).isoformat()
+        return self.record('refill', snapshot=self.snapshot, classifications=self.facts,
+                           occupied=list(occupied), capability='fixture')['selected']
+
+    def prepare(self, candidate, session, name):
+        binding = dict(session_id=session, repo=self.repo, workspace_id='11111111-1111-4111-8111-111111111111')
+        task = dict(task_id=name, repository=self.repo, owner=session, metadata=dict(brief='Test', binding=binding))
+        bound = self.backlog.bind(task, candidate, self.grant)
+        self.records.create_task(name, self.repo, session, metadata=bound['metadata'])
+        return self.backlog.prepare(name, candidate, self.snapshot)['operation_id']
+
+    def sweep(self):
+        settings = self.store.read('ranking.json')
+        settings['capacity']['local'] = 2
+        settings['sessions'][SESSION] = 'local'
+        self.store.save('ranking.json', settings)
+        for item in self.source['items']:
+            n = item['number']
+            item.update(guestSafe=False, merges=[dict(number=n+100, at=item['createdAt'],
+                        title=f'Fix (#{n})', revision=MERGE, onDefault=True)])
+        self.store.save('snapshot.json', self.source)
+        self.store.save('verdicts.json', {digest(i): dict(confirmed_type='verify-close',
+            evidence='current', at=self.now) for i in normalize(self.source).values()})
+
+    def test_sweep_has_one_lane_across_repeated_refills(self):
+        self.sweep()
+        self.assertEqual(self.refill(), [2])
+        original = self.delivery.candidate(self.repo, 2)
+        self.assertEqual(set(original['selection']['ranking']['issue:2']['group']), {'issue:1', 'issue:2'})
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.delivery.candidate(self.repo, 2), original)
+        op = self.prepare(original, self.owner, 'sweep')
+        self.assertEqual(self.refill(), [])
+        self.records.set_operation_state(op, 'in_flight', expected_state='prepared', backlog_snapshot=self.snapshot)
+        self.assertEqual(self.refill(), [])
+
+    def test_held_group_blocks_intersecting_direct_and_delivery_reservations(self):
+        self.sweep()
+        full = select(self.snapshot, self.config, self.facts)['candidate']
+        narrow = select(self.snapshot, self.config, [self.facts[0], self.facts[1] | dict(ownership='owned')])['candidate']
+        self.assertEqual(narrow['number'], 1)
+        op = self.prepare(full, self.owner, 'first')
+        with self.assertRaisesRegex(Conflict, 'group member'):
+            self.prepare(narrow, SESSION, 'second')
+        self.records.set_operation_state(op, 'in_flight', expected_state='prepared', backlog_snapshot=self.snapshot)
+        self.assertEqual(self.refill(), [])
+
+    def check_return_pool(self, review):
+        self.store.save('overrides.json', {'issue:2': dict(hold=True)})
+        self.assertEqual(self.refill(), [1])
+        def observe(kind, **data):
+            lane = self.delivery.state(self.repo)['lanes'][0]
+            if lane.get('assignment'):
+                data['assignment'] = lane['assignment']
+            self.record('observe', number=1, observation=dict(kind=kind, **data))
+        if review:
+            observe('started', session='fixture-guest', native_ref='native')
+            observe('local-candidate', head='1'*40, base='2'*40, candidate_ref='candidate', stopped_ref='stopped')
+        else:
+            observe('blocked', reason='fixture', next_owner='host', settled_ref='stopped')
+            observe('unblocked', evidence='fresh', authorization_ref='current')
+        self.source['items'][0]['guestSafe'] = False
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(self.owner), [])
+        self.assertEqual(self.refill(), [1])
+        lane = self.delivery.state(self.repo)['lanes'][0]
+        self.assertEqual((lane['pool'], lane['state']), ('local', 'review-reserved' if review else 'selected'))
+
+    def test_review_charges_current_pool(self):
+        self.check_return_pool(True)
+
+    def test_rework_charges_current_pool(self):
+        self.check_return_pool(False)
+
+    def test_ranking_change_refreshes_only_unprepared_custody(self):
+        self.source['items'][0]['guestSafe'] = False
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(), [2])
+        original = self.delivery.candidate(self.repo, 2)
+        self.store.save('overrides.json', {'issue:1': dict(hold=True)})
+        self.assertEqual(self.refill(), [])
+        fresh = self.delivery.candidate(self.repo, 2)
+        self.assertNotEqual(fresh['candidate_id'], original['candidate_id'])
+        self.assertEqual(fresh, select(self.snapshot, self.config, self.facts)['candidate'])
+        op = self.prepare(fresh, self.owner, 'fresh')
+        self.store.save('overrides.json', {})
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.delivery.candidate(self.repo, 2), fresh)
+        with self.assertRaises(Conflict):
+            self.records.set_operation_state(op, 'in_flight', expected_state='prepared', backlog_snapshot=self.snapshot)
+
+    def test_changed_pool_waits_for_capacity_before_moving_selected_slot(self):
+        self.store.save('overrides.json', {'issue:2': dict(hold=True)})
+        self.assertEqual(self.refill(), [1])
+        original = self.delivery.candidate(self.repo, 1)
+        self.source['items'][0]['guestSafe'] = False
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(self.owner), [])
+        self.assertEqual(self.delivery.candidate(self.repo, 1), original)
+        self.assertEqual(self.delivery.state(self.repo)['lanes'][0]['eligibility_holds'], ['pool-capacity'])
+        self.assertEqual(self.refill(), [])
+        lane = self.delivery.state(self.repo)['lanes'][0]
+        self.assertEqual((lane['pool'], lane['eligibility_holds']), ('local', []))
+        self.prepare(self.delivery.candidate(self.repo, 1), self.owner, 'moved')
+
+    def test_pinned_preview_does_not_cover_deferred_completion(self):
+        from monarchy.priorities import observe_completion
+        def send(phase):
+            event = self.store.read(f'native-mac-{phase}.json') | dict(number=99)
+            return observe_completion(self.store, 'native-mac', [event], self.state)
+        send('accepted')
+        report(self.store, config=self.config, save=True)
+        before = self.store.bytes('queue.json')
+        then = (datetime.fromisoformat(self.now) - timedelta(hours=1)).isoformat()
+        self.store.save('snapshot.json', self.source | dict(as_of=then))
+        self.assertEqual(send('succeeded')['refill']['status'], 'deferred')
+        preview = subprocess.run([sys.executable, '-m', 'monarchy', '--state', str(self.state), 'priorities',
+            '--home', str(self.store.root), 'refill', '--at', then], check=True, text=True, capture_output=True)
+        self.assertTrue(json.loads(preview.stdout)['fresh'])
+        self.assertEqual(self.store.bytes('queue.json'), before)
+        self.store.save('snapshot.json', self.source)
+        self.store.save('overrides.json', {'issue:2': dict(hold=True)})
+        self.assertEqual(send('succeeded')['refill']['status'], 'saved')
+        self.assertEqual(self.store.read('queue.json')['queue'], ['issue:1'])
+        self.assertNotIn('refill', send('succeeded'))

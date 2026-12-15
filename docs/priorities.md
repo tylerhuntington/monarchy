@@ -17,7 +17,7 @@ commands in this walk-through run locally.
 RANK_DIR=$(mktemp -d)
 AT=$(python3 examples/ranker-preview.py "$RANK_DIR")
 python3 -m monarchy priorities --home "$RANK_DIR" validate --at "$AT"
-python3 -m monarchy priorities --home "$RANK_DIR" refill --at "$AT"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" priorities --home "$RANK_DIR" refill
 python3 -m monarchy priorities --home "$RANK_DIR" explain issue:2 --at "$AT"
 python3 -m monarchy priorities --home "$RANK_DIR" render --dry-run --at "$AT"
 python3 -m monarchy --state "$RANK_DIR/royalty.db" backlog select "$RANK_DIR/backlog.json" "$RANK_DIR/classifications.json"
@@ -41,7 +41,11 @@ transaction. Unmapped reservations count conservatively. Builder caps, branch
 custody and the existing one-minute fresh backlog read still apply. The native
 callback and GitHub read are separate observations from the journal transaction.
 Delivery refill accounts for occupied sessions and retained reservations in
-each pool before reserving review, rework or new work. A native terminal
+each pool before reserving review, rework or new work. It uses the current
+placement for a returning lane. A fresh inventory read can update an
+unprepared selection when only its ranking changes. A prepared assignment
+keeps its binding. Delivery reserves every typed sweep member together, and
+the journal checks for overlap with retained writers across pools. A native terminal
 receipt releases only that native attempt. A held writer reservation continues
 to count until the journal observes its release.
 
@@ -57,13 +61,13 @@ Exercise both origins against the disposable registry above. Each invocation
 starts a new process. A duplicate delivery uses exactly the same envelope.
 
 ```sh
-python3 -m monarchy dispatcher --home "$RANK_DIR" event --origin native-mac --stdin < "$RANK_DIR/native-mac-accepted.json"
-python3 -m monarchy dispatcher --home "$RANK_DIR" event --origin connect --stdin < "$RANK_DIR/connect-accepted.json"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" dispatcher --home "$RANK_DIR" event --origin native-mac --stdin < "$RANK_DIR/native-mac-accepted.json"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" dispatcher --home "$RANK_DIR" event --origin connect --stdin < "$RANK_DIR/connect-accepted.json"
 python3 -m monarchy priorities --home "$RANK_DIR" lanes
-python3 -m monarchy dispatcher --home "$RANK_DIR" event --origin native-mac --stdin < "$RANK_DIR/native-mac-succeeded.json"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" dispatcher --home "$RANK_DIR" event --origin native-mac --stdin < "$RANK_DIR/native-mac-succeeded.json"
 python3 -m monarchy priorities --home "$RANK_DIR" render --dry-run --at "$AT"
-python3 -m monarchy dispatcher --home "$RANK_DIR" event --origin connect --stdin < "$RANK_DIR/connect-succeeded.json"
-python3 -m monarchy priorities --home "$RANK_DIR" refill --pool guest --at "$AT"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" dispatcher --home "$RANK_DIR" event --origin connect --stdin < "$RANK_DIR/connect-succeeded.json"
+python3 -m monarchy --state "$RANK_DIR/royalty.db" priorities --home "$RANK_DIR" refill --pool guest
 ```
 
 For a separate Connect guest, its **acceptance/terminal owner** pipes the same
@@ -123,6 +127,8 @@ acknowledgment. A stale or incomplete source returns `refill.status=deferred`
 and keeps the receipt. Refresh the source and retry the same envelope. The
 queue records which completed native runs it covers, so a retry after a
 successful save leaves that run and its stabilization history intact.
+The CLI treats `refill --at` as a read-only preview. Omit `--at` to save a
+refill against the current clock and record completion coverage.
 
 `priorities --home DIR init` initializes a new registry explicitly. `lanes.json`
 contains immutable keyed receipts, their digest and the checked projection,
@@ -224,7 +230,8 @@ matching. The original history remains part of the verifier digest.
 Deployment requirements use the body's acceptance section and comments after
 the latest delivery merge. Environment and acceptance language must occur in
 one sentence. A passing record must identify an environment and revision,
-include a positive result, and survive negation checks. A reopen remains
+include a positive result in the same claim, and survive negation checks.
+A local test result or a placeholder revision cannot supply this proof. A reopen remains
 unresolved until a later qualifying deployed record. Its nearest comment
 supplies the reason. A remaining implementation sentence yields finish
 remaining. An acceptance-only remaining sentence yields deployed acceptance.
@@ -243,7 +250,10 @@ Allowed confirmations cover check-owner, check-hold and triage-gate. Independent
 operator holds and current ownership remain enforced. Configure history patterns
 under `acceptance_history` and numeric finish, size and batch values under
 `finish`, `size` and `close_batches`. Only verify-close investigations enter
-pool-specific sweeps. Each sweep presents at most 15 issues.
+pool-specific sweeps. Each sweep presents at most 15 issues, counting every
+member of a same-intent group. Mixed groups retain the work types of their
+members in `member_work`. Implementation work comes before verification, and
+any deployed acceptance obligation keeps the whole assignment local.
 
 For deployed work, the serving observation must match the requested environment,
 identify the revision and show that it equals or contains the relevant merge.
@@ -264,7 +274,10 @@ To review a saved batch, use its `run` from `queue.json` and its one-based
 `run`, `kind`, `batch`, the canonical `batch_digest`, and all typed item keys
 partitioned into `approved` and `struck`. Digests use
 `monarchy.preferences.digest` over the exact JSON value. A struck digest stays
-declined and returns to finish remaining. Inspect an approved close proposal
+declined and returns to finish remaining. A current `verified-not-done`
+receipt for that digest can confirm `finish-remaining` with evidence and a
+nonempty list of outstanding work while the decline stays in effect.
+Inspect an approved close proposal
 with `priorities --home DIR proposal issue:2 --approval REVIEW_ID`. The command
 rereads the current open item and evidence and prepares a COMPLETED proposal.
 GitHub comments, deployment, acceptance and closure belong to the authorized

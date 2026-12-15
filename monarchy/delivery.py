@@ -454,27 +454,39 @@ class Delivery:
             raise Conflict('selection and start require a current applicable project backlog grant')
         return grant
 
-    def _refresh_candidate(self, project, lane, snapshot, config, facts):
-        # Restrict selection to this continuation while retaining every original source input.
-        continuation = copy.deepcopy(facts)
-        for fact in continuation:
-            if fact['reference']['number'] not in {lane['number'], lane.get('pr')}:
-                fact['ownership'] = 'owned'
-        owned = _owned_pr(lane)
-        # Use normal PR selection whenever the PR is in the current native inventory.
-        if owned and any(item['number'] == owned['pr'] for item in snapshot['items']):
-            owned = None
-        candidate = select(snapshot, config, continuation, continuation=owned)['candidate']
-        if candidate is None or 'refs/heads/' + candidate['branch'] != lane['branch']:
-            return False
+    def _current_candidate(self, project, lane, snapshot, config, facts, members, winner=None):
+        from .priorities import ranked_assignment
+        # Preserve a still-current winner's exact selection, including the rest
+        # of its ranked window. Never expand custody into another lane's sweep.
+        identities = {lane['number'], lane.get('pr')}
+        if (winner and members and winner['number'] in identities
+                and set(ranked_assignment(winner).get('group', ())) == members):
+            candidate = winner
+        else:
+            continuation = copy.deepcopy(facts)
+            for fact in continuation:
+                ref = fact['reference']
+                if ref['number'] not in identities and f"{ref['kind']}:{ref['number']}" not in members:
+                    fact['ownership'] = 'owned'
+            owned = _owned_pr(lane)
+            # Use normal PR selection whenever the PR is in the current native inventory.
+            if owned and any(item['number'] == owned['pr'] for item in snapshot['items']):
+                owned = None
+            candidate = select(snapshot, config, continuation, continuation=owned)['candidate']
+        if (candidate is None or candidate['number'] not in identities
+                or candidate['branch_repository'] != project
+                or 'refs/heads/' + candidate['branch'] != lane['branch']):
+            return None
         validate_candidate(candidate, snapshot, config=config)
+        return candidate
+
+    def _save_candidate(self, project, lane, candidate):
         lane['candidate_id'] = candidate['candidate_id']
         self.db.execute(
             'UPDATE delivery_lanes SET candidate=? WHERE project=? AND number=?',
             (_payload(candidate), project, lane['number']),
         )
         self._save(project, lane)
-        return True
 
     def _renew_lane(self, project, lane, grant, inventory, req):
         if lane['grant'] == grant['grant_id'] or lane['state'] in {
@@ -541,7 +553,7 @@ class Delivery:
         if config.get('ranking.home',{}).get('value') and len(inventory)!=len(source['items']):
             raise Conflict('delivery journal requires unique GitHub tracking numbers per project')
         holds = {}
-        ranked_window = {}
+        winner = None
         if snapshot is not None:
             seen_at = datetime.fromisoformat(_at(snapshot.get('observed_at')))
             if (
@@ -551,8 +563,7 @@ class Delivery:
             ):
                 raise Conflict('reconciliation needs a fresh inventory read')
             initial = select(snapshot, config, facts)
-            if initial['candidate']:
-                ranked_window = initial['candidate']['selection'].get('ranking', {})
+            winner = initial['candidate']
             holds = {h['reference']['number']: set(h['reasons']) for h in initial['held']}
         coverage = req.get('coverage', {'scope': 'window'})
         if coverage != {'scope': 'window'}:
@@ -584,6 +595,40 @@ class Delivery:
         pending = self._prerequisites(project)
         lanes = self._lanes(project)
         graph = _aliases(project, inventory)
+        cap = grant['payload']['builder_cap']
+        slots = self._reserved_slots(project, lanes)
+        free = max(0, cap - len(set(occupied).union(slots)))
+        pool_free = {}
+        pool_slots = []
+        groups = {lane['number']: set() for lane in lanes}
+        held_members = set()
+        if config.get('ranking.home', {}).get('value'):
+            from .priorities import delivery_pool_slots, held_assignments, ranked_assignment
+            pool_free, pool_slots = delivery_pool_slots(config, slots, occupied)
+            for _, members in held_assignments(self.records, project):
+                held_members.update(members)
+            for number, raw in self.db.execute(
+                'SELECT number, candidate FROM delivery_lanes WHERE project=?', (project,)
+            ):
+                groups[number].update(ranked_assignment(json.loads(raw)).get('group', ()))
+
+        def pool_full(pool):
+            return pool not in pool_free or pool_slots.count(pool) + pool_slots.count(None) >= pool_free[pool]
+
+        def move_slot(lane, pool):
+            """Transfer an unprepared reservation only if its destination has room."""
+            previous = lane.get('pool')
+            if pool == previous:
+                return True
+            pool_slots.remove(previous)
+            if pool_full(pool):
+                pool_slots.append(previous)
+                return False
+            pool_slots.append(pool)
+            lane['pool'] = pool
+            self._save(project, lane)
+            return True
+
         eligible = {}
         for lane in lanes:
             self._renew_lane(project, lane, grant, inventory, req)
@@ -658,13 +703,25 @@ class Delivery:
                 reasons.append('draft-awaiting-publication')
             if lane.get('identity_conflict'):
                 reasons.append('pr-branch-custody-conflict')
-            if lane['state'] == 'selected' and not reasons:
-                saved = self.candidate(project, lane['number'])
-                if saved['snapshot_digest'] != source['digest']:
-                    if lane.get('dispatch_operation') or lane.get('dispatch_session'):
+            builder = lane['state'] == 'selected'
+            if not reasons and (builder or pool_free and lane['state'] == 'review-reserved'):
+                saved = self.candidate(project, lane['number']) if builder else None
+                changed = builder and saved['snapshot_digest'] != source['digest']
+                if lane.get('dispatch_operation') or lane.get('dispatch_session'):
+                    if changed:
                         reasons.append('reconcile-prepared-source-change')
-                    elif not self._refresh_candidate(project, lane, snapshot, config, facts):
+                elif changed or pool_free:
+                    candidate = self._current_candidate(
+                        project, lane, snapshot, config, facts, groups[lane['number']], winner
+                    )
+                    if candidate is None:
                         reasons.append('continuation-branch-changed')
+                    elif pool_free and not move_slot(lane, ranked_assignment(candidate)['pool']):
+                        reasons.append('pool-capacity')
+                    elif builder and candidate != saved:
+                        self._save_candidate(project, lane, candidate)
+                        if pool_free:
+                            groups[lane['number']] = set(ranked_assignment(candidate)['group'])
             eligible[lane['number']] = not reasons
             reservation = lane.get('prior') if lane['state'] == 'uncertain' else lane['state']
             if reservation in {
@@ -723,14 +780,6 @@ class Delivery:
                     wake=req['wake'],
                 )
                 self._save(project, lane)
-        cap = grant['payload']['builder_cap']
-        slots = self._reserved_slots(project, lanes)
-        free = max(0, cap - len(set(occupied).union(slots)))
-        pool_free = {}
-        pool_slots = []
-        if config.get('ranking.home', {}).get('value'):
-            from .priorities import delivery_pool_slots
-            pool_free, pool_slots = delivery_pool_slots(config, slots, occupied)
         selected = []
         # Already accepted return obligations take precedence over new starts. Among returns use
         # project selection order, current priority and size, then the original item number.
@@ -764,20 +813,21 @@ class Delivery:
                 and lane['capability'] not in pending
             ):
                 pool = lane.get('pool')
-                if pool_free:
-                    # A lane created before ranked placement can acquire its
-                    # pool from the qualified current item on its first return.
-                    if not pool:
-                        for key in (f"pull-request:{lane.get('pr')}", f"{lane['kind']}:{lane['number']}"):
-                            pool = ranked_window.get(key, {}).get('pool')
-                            if pool:
-                                break
-                    if pool not in pool_free or pool_slots.count(pool) + pool_slots.count(None) >= pool_free[pool]:
+                if pool_free or lane['state'] == 'rework':
+                    candidate = self._current_candidate(
+                        project, lane, snapshot, config, facts, groups[lane['number']]
+                    )
+                    if candidate is None:
                         continue
-                if lane['state'] == 'rework' and not self._refresh_candidate(
-                    project, lane, snapshot, config, facts
-                ):
-                    continue
+                    if pool_free:
+                        placement = ranked_assignment(candidate)
+                        pool = placement['pool']
+                        if pool_full(pool) or held_members.intersection(placement['group']):
+                            continue
+                    if lane['state'] == 'rework':
+                        self._save_candidate(project, lane, candidate)
+                        if pool_free:
+                            groups[lane['number']] = set(placement['group'])
                 lane.update(
                     state='review-reserved' if lane['state'] == 'awaiting-review' else 'selected',
                     eligibility_holds=[],
@@ -792,6 +842,9 @@ class Delivery:
                 pool_slots.append(pool)
                 free -= 1
         numbers = {n for lane in lanes for n in _identities(lane, graph)}
+        for lane in lanes:
+            if lane['state'] not in {'closed', 'merged', 'externally-merged'}:
+                held_members.update(groups[lane['number']])
         branches = {
             lane['branch']
             for lane in lanes
@@ -808,6 +861,7 @@ class Delivery:
         for fact in facts:
             if (
                 fact['reference']['number'] in numbers
+                or f"{fact['reference']['kind']}:{fact['reference']['number']}" in held_members
                 or capabilities.get(str(fact['reference']['number']), capability) in pending
             ):
                 fact['ownership'] = 'owned'
@@ -841,7 +895,10 @@ class Delivery:
             branches.add('refs/heads/' + candidate['branch'])
             aliases = _identities({'number': number}, graph) - {number}
             for related in facts:
-                if related['reference']['number'] in aliases:
+                ref = related['reference']
+                if ref['number'] in aliases or (
+                    ranked is not None and f"{ref['kind']}:{ref['number']}" in placement['group']
+                ):
                     related['ownership'] = 'owned'
             lane = {
                 'number': number,
