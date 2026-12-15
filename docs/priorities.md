@@ -241,12 +241,13 @@ the latest delivery merge. Environment and acceptance language must occur in
 one sentence. A passing record must identify an environment and revision,
 include a positive result in the same claim, and survive negation checks.
 Use a standalone plain-text comment such as “Staging revision abc1234 passed.”
-or “Verified on staging revision web-42 (commit abc1234).” The whole assertion
-must describe the requested deployment. Partial counts, unrelated checks,
-local results, placeholders, markup and ambiguous qualifiers leave it pending.
+or “Verified on staging revision web-42 (commit abc1234).” Keep the assertion
+in one plain paragraph. Lines may wrap. Indented code examples and claims
+split across paragraphs leave the check pending. The whole assertion must
+describe the requested deployment. Partial counts, unrelated checks, local
+results, placeholders, markup and ambiguous qualifiers leave it pending.
 The optional confirmations “All criteria passed” and “No errors” may follow.
-A reopen remains
-unresolved until a later qualifying deployed record. Its nearest comment
+A reopen remains unresolved until a later qualifying deployed record. Its nearest comment
 supplies the reason. A remaining implementation sentence yields finish
 remaining. An acceptance-only remaining sentence yields deployed acceptance.
 

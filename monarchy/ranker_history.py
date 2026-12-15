@@ -102,6 +102,13 @@ def endpoint(item, settings):
 
 def recorded(text, env, patterns):
     """Only a complete deployment assertion can resolve a missing check."""
+    # Check Markdown structure before strip() erases code indentation and
+    # the assertion's whitespace matches can span separate paragraphs.
+    first = next((line for line in text.splitlines() if line.strip()), '')
+    if first.expandtabs(4).startswith('    '):
+        return False
+    if any(not line.strip() for line in text.strip().splitlines()):
+        return False
     if matches(patterns['not'], text):
         return False
     # Keep the whole subject and every qualifier. Splitting at punctuation

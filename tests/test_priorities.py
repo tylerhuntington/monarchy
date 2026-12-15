@@ -985,6 +985,28 @@ class PriorityTests(unittest.TestCase):
                     comment('No record of a staging check.', -4), comment(text, -2)])])
                 self.assertEqual(self.table()['issue:1']['rule_work'], 'verify-close')
 
+    def test_reopen_requires_one_plain_deployment_paragraph(self):
+        reopen = dict(event='ReopenedEvent', at=at(-4), actor='reviewer')
+        claim = 'Staging revision abc1234 passed.'
+        for text in ('    ' + claim, '\t' + claim, '\r\n  \t' + claim,
+                     'Staging revision abc1234\n\n    passed.',
+                     '    Staging revision abc1234\n\npassed.',
+                     'Verified on staging\n\n    revision abc1234',
+                     'Staging revision abc1234\r\n \t\r\npassed.',
+                     'Staging revision abc1234\n\npassed.',
+                     'Staging revision abc1234\n\n~~~\npassed.\n~~~'):
+            with self.subTest(text=text):
+                self.data([merged(1, timeline=[reopen], comments=[
+                    comment('No record of a staging check.', -4), comment(text, -2)])])
+                row = self.table()['issue:1']
+                self.assertEqual(row['rule_work'], 'deployed-acceptance')
+                self.assertIn('waits-on-deploy', row['flags'])
+        for text in (claim, '\r\n   ' + claim + '\r\n', 'Staging revision abc1234\npassed.'):
+            with self.subTest(text=text):
+                self.data([merged(1, timeline=[reopen], comments=[
+                    comment('No record of a staging check.', -4), comment(text, -2)])])
+                self.assertEqual(self.table()['issue:1']['rule_work'], 'verify-close')
+
     def test_group_preserves_older_obligations_without_sweeping_them(self):
         current = merged(2, guestSafe=True, body='Replaces #1.', createdAt=at(-20))
         deployed = merged(1, guestSafe=True, comments=[comment('No record of a staging check.')],
