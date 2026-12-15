@@ -95,13 +95,15 @@ def reserve_dispatch(records,operation,*,backlog_snapshot=None,idle_source=None)
             or any(operation['request'].get(k)!=v for k,v in fields.items())):
         raise Conflict('dispatch differs from its current assignment and custody')
     from .delivery import supervise_dispatch
-    supervise_dispatch(records, operation, task, prepare=True)
+    supervise_dispatch(records, operation, task, prepare=True, backlog_snapshot=backlog_snapshot)
     if fields['execution_mode']=='read-only':
         return
     config,frozen,_=policy(records,task['repository'],current=True)
     grant=None
     if task['metadata'].get('backlog') is not None:
         grant=_backlog_task(records,task,backlog_snapshot=backlog_snapshot,fresh=True)
+        from .priorities import placement
+        placement(records,task,task['metadata']['backlog']['candidate'])
     branch=fields['writer_branch']
     db=records._connection
     if db.execute("SELECT 1 FROM dispatch_reservations WHERE project=? AND state='held' AND legacy=1 LIMIT 1",
@@ -147,7 +149,7 @@ def worker_admission_check(records,operation,*,backlog_snapshot=None,now=None):
         raise Conflict('worker message must preserve the exact current native binding and profile')
     if request.get('route')=='worker-dispatch':
         from .delivery import supervise_dispatch
-        supervise_dispatch(records, operation, task, prepare=False)
+        supervise_dispatch(records, operation, task, prepare=False, backlog_snapshot=backlog_snapshot)
     if fields['execution_mode']=='read-only':
         records._connection.execute("UPDATE dispatch_reservations SET last_admitted_at=? WHERE session_id=? AND state='held'",
                                     (now or _now(),task['owner']))
@@ -173,6 +175,9 @@ def worker_admission_check(records,operation,*,backlog_snapshot=None,now=None):
     if reservation['payload']['grant_id'] is not None:
         grant=_backlog_task(records,task,backlog_snapshot=backlog_snapshot,
                             fresh=operation['operation_id']==reservation['operation_id'])
+        if operation['operation_id']==reservation['operation_id']:
+            from .priorities import placement
+            placement(records,task,task['metadata']['backlog']['candidate'],reservation=reservation['reservation_id'])
         if (grant['grant_id']!=reservation['payload']['grant_id']
                 or task['metadata']['backlog']['candidate']['candidate_id']!=reservation['payload']['candidate_id']):
             raise Conflict('backlog grant or candidate differs from writer custody')

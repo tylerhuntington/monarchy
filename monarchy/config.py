@@ -134,6 +134,14 @@ KEYS.update(risk.SETTINGS)
 KEYS.update(risk.INPUTS)
 
 
+# Optional project settings have no effect on previously pinned defaults.
+OPTIONAL = {
+    'ranking.home': _project(None, 'text', maximum=1024, nullable=True),
+    'ranking.queue_hold.mode': _project('classify', 'choice', choices=('classify','gate','hold')),
+}
+KEYS.update(OPTIONAL)
+
+
 def canonical_key(key):
     """Normalize public aliases to the stable keys used by existing pins."""
     return {'court.paused': 'royalty.paused', 'court.stopped': 'royalty.stopped',
@@ -513,6 +521,8 @@ def resolve(project=None, owner=None, overrides=None, *, explanation=None):
     for key, spec in KEYS.items():
         if key in risk.SETTINGS or key in risk.INPUTS:
             continue
+        if key in OPTIONAL and key not in checked['project']:
+            continue
         entry = {'value': copy.deepcopy(spec['default']), 'layers': ['defaults'], 'why': {}}
         for layer in LAYERS:
             source = checked[layer]
@@ -550,6 +560,8 @@ def defaults_digest(config=None):
             keys = {k: v for k, v in KEYS.items() if k != risk.RUN_LIMIT}
             keys[risk.LOCKS] = dict(keys[risk.LOCKS], choices=risk.PRESET_KEYS)
         material.update(keys=keys, presets=risk.PRESETS)
+    material['keys'] = {k: v for k, v in material['keys'].items()
+                        if k not in OPTIONAL or k in (config or {})}
     data = json.dumps(material, sort_keys=True,
                       separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('utf-8')
     return hashlib.sha256(data).hexdigest()

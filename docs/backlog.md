@@ -266,3 +266,6 @@ returned a plain transcript result; it did not send a native report envelope.
 It does not qualify source pinning, native founding, full profile readback,
 leadership rotation, a native forty-eight-hour metrics trial, or unattended
 operation. No other installation was migrated.
+
+Projects can opt in to ranked selection, protected priority-board rendering
+and observed native lane receipts. See [Priorities](priorities.md).
