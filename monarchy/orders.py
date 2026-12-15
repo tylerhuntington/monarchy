@@ -1,4 +1,6 @@
 """Render pinned standing orders; rendering activates neither the royalty nor a native operation."""
+from . import risk
+
 import hashlib
 import json
 import math
@@ -178,8 +180,12 @@ def render(role, config):
         settings[key] = _entry(config, key)
     project = {}
     for key, entry in config.items():
+        if key in risk.INPUTS:
+            continue  # Authorizations for other scopes do not belong in a seat brief.
         entry = _entry(config, key)
-        if key.startswith(('project.', 'publish.', 'delegation.')) or 'project' in entry['layers']:
+        if key in risk.SETTINGS:
+            settings[key] = entry
+        elif key.startswith(('project.', 'publish.', 'delegation.')) or 'project' in entry['layers']:
             project[key] = entry
     heading, blocks = templates[role]
     selected = [(rule, block) for rule, block in blocks if rule not in omit]

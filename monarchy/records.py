@@ -207,7 +207,7 @@ class RoyaltyRecords:
             self._connection.execute("PRAGMA trusted_schema = OFF")
             with self._transaction():
                 version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-                if version not in range(9):
+                if version not in range(11):
                     raise RecordError("unsupported royalty database version")
                 if self._connection.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
@@ -444,7 +444,9 @@ class RoyaltyRecords:
                              operation['created_at'],operation['created_at'],operation['updated_at']))
                 from .delivery import install_tables
                 install_tables(self._connection, version)
-                self._connection.execute("PRAGMA user_version = 8")
+                from .spending import install_tables as install_spending_tables
+                install_spending_tables(self._connection, version)
+                self._connection.execute("PRAGMA user_version = 10")
         except (OSError, sqlite3.Error) as exc:
             if hasattr(self, "_connection"):
                 self._connection.close()
@@ -500,9 +502,9 @@ class RoyaltyRecords:
                 (project, setting, encoded, owner_message, _now()))
             validate()  # Roll back the new history row if its folded state is unusable.
 
-    def config_overrides(self, project=''):
+    def config_overrides(self, project='', *, explanation=None):
         from .controls import fold_overrides
-        return fold_overrides(self, project)['config']
+        return fold_overrides(self, project, explanation=explanation)['config']
 
     def model_overrides(self):
         """Approved model receipts remain distinct from config-file input."""
