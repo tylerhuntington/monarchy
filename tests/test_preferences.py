@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -124,7 +125,7 @@ class PreferenceTests(unittest.TestCase):
         self.records=RoyaltyRecords(self.db)
         self.assertEqual(self.records.get_task('t'),task)
         self.assertEqual(self.records.get_operation('op')['state'],'unknown')
-        self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0],8)
+        self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0],10)
 
     def test_new_project_cannot_restore_older_royalty_owner_without_box(self):
         self.pin()
@@ -159,6 +160,60 @@ class PreferenceTests(unittest.TestCase):
         config=self.prefs.show('example/project')['config']
         self.assertEqual(config['backlog.builder_cap']['value'],2)
         self.assertEqual(config['archive.protected_workspaces']['value'],['scratch-a','scratch-b'])
+
+    def test_pinned_explain_replays_preset_and_explicit_history(self):
+        project = 'example/project'
+        ttl = 'policy.production.validity_minutes'
+        visual = 'policy.visual.required_evidence'
+        preset = {'layer': 'overrides', 'kind': 'preset', 'preset': 'cautious'}
+        explicit = {'layer': 'overrides', 'kind': 'explicit'}
+        self.pin()
+
+        def explain(key, *files):
+            args = [sys.executable, '-m', 'monarchy']
+            if not files:
+                args.extend(['--state', str(self.db)])
+            args.extend(['config', 'explain', key])
+            args.extend(files or ('--project', project))
+            view = json.loads(subprocess.check_output(args))
+            self.assertFalse(view['held'])
+            if not files:
+                self.assertEqual(view['effective_digest'], self.prefs.show(project)['effective_digest'])
+            return view['config'][key]
+
+        self.prefs.override('policy.preset', 'cautious', owner_message='sample-preset', project=project)
+        preview = self.root / 'session.json'
+        preview.write_text('{"policy.preset":"cautious"}')
+        row = explain(ttl)
+        self.assertEqual(row, explain(ttl, '--overrides', str(preview)))
+        self.assertEqual(row['why']['overrides'], 'preset cautious')
+        self.assertEqual(row['effective_sources'], [preset])
+        for proposal, value, source in [(60, 20, preset), (20, 20, preset), (11, 11, explicit)]:
+            self.prefs.override(ttl, proposal, owner_message='sample-' + str(proposal), project=project)
+            row = explain(ttl)
+            self.assertEqual((row['value'], row['effective_sources']), (value, [source]))
+        self.prefs.override(visual, ['annotated-before-after'], owner_message='sample-evidence', project=project)
+        row = explain(visual)
+        self.assertEqual(row['value'], ['screenshot', 'walkthrough', 'annotated-before-after'])
+        self.assertEqual(row['effective_sources'], [{'layer': 'defaults', 'kind': 'default'}, preset, explicit])
+
+    def test_pinned_explain_minimum_in_both_directions(self):
+        key = 'backlog.builder_cap'
+        project = 'example/project'
+        (self.repo / 'project.json').write_text(json.dumps({'project.repository': project, key: 4}))
+        self.git('commit', '-am', 'Project limit')
+        head = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', head)
+        self.project = read_source(self.repo, head, 'project.json', 'project')
+        self.pin()
+        for proposal, value, layer in [(6, 4, 'project'), (4, 4, 'project'), (2, 2, 'overrides')]:
+            self.prefs.override(key, proposal, owner_message='sample-' + str(proposal), project=project)
+            result = subprocess.check_output([sys.executable, '-m', 'monarchy', '--state', str(self.db),
+                                              'config', 'explain', key, '--project', project])
+            row = json.loads(result)['config'][key]
+            self.assertEqual(row['layers'], ['defaults', 'project', 'overrides'])
+            self.assertEqual((row['value'], row['effective_sources']),
+                             (value, [{'layer': layer, 'kind': 'explicit'}]))
 
     def test_project_source_repository_must_match_its_remote(self):
         self.git('remote','set-url','origin','https://github.com/example/wrong.git')
@@ -266,3 +321,106 @@ class PreferenceTests(unittest.TestCase):
         source=read_source(self.repo,self.git('rev-parse','HEAD'),'owner.json','owner')
         with self.assertRaises(ValueError):self.prefs.founding(source,self.project)
         self.assertFalse(self.records.has_pins())
+
+    def test_owner_path_discovery_is_pinned_and_holds_on_invalid_native_candidate(self):
+        from monarchy.config import PREFERENCES_PATH, ConfigError
+        path = self.repo / PREFERENCES_PATH
+        path.parent.mkdir()
+        path.write_text('{"voice.zone":"UTC"}')  # Legacy shape in the native location.
+        self.git('add', PREFERENCES_PATH)
+        self.git('commit', '-m', 'Invalid native document alongside legacy source')
+        head = self.git('rev-parse', 'HEAD')
+        self.assertEqual(read_source(self.repo, self.sha, None, 'owner'), self.owner)
+        with self.assertRaises(ConfigError):
+            read_source(self.repo, head, None, 'owner')
+        self.assertEqual(read_source(self.repo, head, 'owner.json', 'owner')['bytes'], self.owner['bytes'])
+
+    def test_native_profile_through_founding_pin_register_and_dispatch(self):
+        import shutil
+        from uuid import UUID
+        from monarchy.config import PREFERENCES_PATH
+        root = Path(__file__).resolve().parents[1]
+        # Pin requires a clean toolkit commit. Keep it separate from both the
+        # owner checkout (modified after pin) and the journal used by the CLI.
+        toolkit = self.root / 'toolkit'
+        shutil.copytree(root / 'monarchy', toolkit / 'monarchy',
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        for args in [('init', '-q'), ('add', 'monarchy'),
+                     ('-c', 'user.name=Fixture', '-c', 'user.email=fixture' + '@' + 'example.invalid',
+                      'commit', '-qm', 'Synthetic toolkit')]:
+            subprocess.run(['git', *args], cwd=toolkit, check=True)
+
+        def cli(*args):
+            result = subprocess.run([sys.executable, '-B', '-m', 'monarchy',
+                                     '--state', str(self.db), *map(str, args)],
+                                    cwd=toolkit, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        from monarchy.preferences import read_policy
+        ttl = 'policy.production.validity_minutes'
+        evidence = 'policy.visual.required_evidence'
+        profile = json.loads((root / 'examples/preferences.json').read_text())
+        profile['settings'].update({'policy.preset': 'standard', ttl: 74})
+        project = {'project.repository': 'example/project', ttl: 52, evidence: ['walkthrough']}
+        (self.repo / 'project.json').write_text(json.dumps(project))
+        notes = {'queen': 'Summarize in two paragraphs.', 'emissary': 'Quote the reference.',
+                 'worker': profile['settings']['orders.notes.worker']}
+        for role, note in notes.items():
+            profile['settings']['orders.notes.' + role] = note
+        path = self.repo / PREFERENCES_PATH
+        path.parent.mkdir()
+        path.write_text(json.dumps(profile))
+        self.git('add', PREFERENCES_PATH, 'project.json')
+        self.git('commit', '-m', 'Native owner preferences')
+        head = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/main', head)
+        sources = ('--owner-repo', self.repo, '--owner-commit', head,
+                   '--project-repo', self.repo, '--project-commit', head, '--project-file', 'project.json')
+        boxes = cli('config', 'founding', *sources)['decisions']
+        self.assertEqual(len(boxes), 2)
+        answer = self.root / 'answer.json'
+        answer.write_text('{"accept": true}')
+        for box in boxes:
+            cli('answer', box['decision_id'], answer, '--revision', box['revision'], '--owner-message', 'fixture-answer')
+        pin = cli('config', 'pin', *sources, '--owner-message', 'fixture-pin')
+        path.unlink()
+        self.prefs.override(ttl, 38, owner_message='sample-limit', project='example/project')
+        self.prefs.override(evidence, [], owner_message='sample-visual', project='example/project')
+        values = read_policy(self.records, 'example/project')
+        self.assertEqual(values[ttl], 38)
+        self.assertEqual(values[evidence], ['screenshot', 'walkthrough'])
+        row = cli('config', 'explain', ttl, '--project', 'example/project')['config'][ttl]
+        self.assertEqual(row['layers'], ['defaults', 'owner', 'project', 'overrides'])
+        signed_row = cli('config', 'show', ttl, '--project', 'example/project')['config'][ttl]
+        self.assertEqual(row['effective_sources'], [{'layer': 'overrides', 'kind': 'explicit'}])
+        pinned = self.records.latest_pin('example/project')['payload']['owner']
+        self.assertEqual((pinned['path'], pinned['commit'], pinned['bytes']),
+                         (PREFERENCES_PATH, head, json.dumps(profile)))
+        zone = cli('config', 'show', 'voice.zone', '--project', 'example/project')['config']['voice.zone']
+        self.assertEqual((zone['value'], zone['layers']), ('Asia/Tokyo', ['owner']))
+        for index, (role, note) in enumerate(notes.items(), 1):
+            orders = cli('orders', role, '--project', 'example/project')
+            session = str(UUID(int=index, version=4))
+            meta = {'binding': {'session_id': session, 'repo': 'example/project',
+                                'workspace_id': str(UUID(int=10, version=4))},
+                    'brief': 'Read the sample.', 'execution_mode': 'read-only', 'authority_ref': 'fixture-task'}
+            if role != 'worker':
+                meta['profile_role'] = role
+            task = self.root / 'task.json'
+            task.write_text(json.dumps({'task_id': role, 'repository': 'example/project',
+                                        'owner': session, 'metadata': meta}))
+            bound = cli('register', task)['metadata']
+            self.assertEqual(bound['config_pin'], pin['pin_id'])
+            self.assertEqual(bound['orders_sha256'], orders['sha256'])
+            self.assertEqual(bound['standing_orders'], orders['text'])
+            settings = json.loads(orders['text'].split('<!-- rule:invariant.effective-settings -->')[1]
+                                  .split('```json\n')[1].split('\n```')[0])
+            self.assertEqual(settings[ttl], signed_row)
+            self.assertEqual(settings[evidence]['value'], values[evidence])
+            self.assertIn(note, orders['text'])
+            for other in set(notes.values()) - {note}:
+                self.assertNotIn(other, orders['text'])
+            if role == 'worker':
+                sent = cli('prepare-dispatch', role)['request']
+                self.assertEqual(sent['text'], orders['text'] + '\n\n' + meta['brief'])

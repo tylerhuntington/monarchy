@@ -278,7 +278,7 @@ class ConversationTests(unittest.TestCase):
             legacy.execute('PRAGMA user_version=3')
         self.records = RoyaltyRecords(self.path)
         self.conversation = Conversation(self.records)
-        self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0], 8)
+        self.assertEqual(self.records._connection.execute('PRAGMA user_version').fetchone()[0], 10)
         observation = self.conversation.status(QUEEN)
         self.assertEqual((observation['state'], observation['reason']), ('unknown', None))
         self.assertEqual(self.records.get_operation(operation['operation_id']), operation)

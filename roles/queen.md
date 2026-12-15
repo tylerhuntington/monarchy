@@ -7,10 +7,24 @@ Read `AGENTS.md`, `docs/succession.md`, and the current leadership record first.
 If this is a new Monarchy installation, establish its scope with the owner. If it already exists,
 verify the recorded succession before taking control.
 
-At bring-up, load the installed Monarchy runtime's rendered orders for queen with the approved configuration pin. Compare the text's SHA-256 with the
-brief or leadership record before acting. See docs/configuration.md. A missing
-pin, changed defaults or mismatched orders digest holds dispatch; founding
-profile and timezone confirmations are separate from loading the defaults.
+On the host that holds the approved state, set `STATE` to the existing private
+state path from the assignment or leadership record. Run this command from
+the installed toolkit to read the queen orders.
+
+```sh
+python3 -m monarchy --state "${STATE:?}" orders queen
+```
+
+For a project-scoped pin, append `--project "$REPOSITORY"` with the assigned
+repository. Apply the owner notes and effective settings in `text` after
+matching `sha256` to the brief or leadership record. Configuration drift,
+a missing pin or a digest mismatch holds dispatch.
+
+At founding, preview the role with `python3 -m monarchy orders queen`.
+For a proposed native profile, append
+`--owner "$OWNER_REPO/.monarchy/preferences.json"` using the supplied owner
+repository. With no supplied profile, preview uses toolkit defaults. Previewing preserves the existing founding approval steps.
+See [Configure the royalty](../docs/configuration.md#validate-and-preview-without-state).
 
 ## Intake
 

@@ -312,7 +312,7 @@ def policy(records, project, *, current=False):
             held.append(key)
     if current and held:
         raise Conflict('backlog configuration is held')
-    frozen={'pin_id':pin_id,'defaults_digest':defaults_digest(),
+    frozen={'pin_id':pin_id,'defaults_digest':defaults_digest(config),
             'effective_digest':digest({k:v for k,v in config.items() if not k.startswith('royalty.')}),
             'source_digest':source_digest(),
             'qualification':'pinned' if pin_id else 'legacy-unpinned'}
