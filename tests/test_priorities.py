@@ -719,6 +719,8 @@ class PriorityTests(unittest.TestCase):
             ('## Acceptance criteria\nSee `verify on staging` and https://example.invalid/prove-on-staging',[],'verify-close'),
             ('Accept on staging',[comment('staging revision abc1234 passed but gaps remain')],'deployed-acceptance'),
             ('Accept on staging',[comment('production revision abc1234 passed')],'deployed-acceptance'),
+            ('Accept on production',[comment('Staging revision abc1234 passed.')],'deployed-acceptance'),
+            ('Accept on production',[comment('Production commit abc1234 was verified.')],'verify-close'),
             ('', [comment('still needs acceptance. unrelated code note.')],'deployed-acceptance'),
             ('', [comment('still needs a source change on staging.')],'finish-remaining'),
         ]
@@ -951,6 +953,20 @@ class PriorityTests(unittest.TestCase):
                      'Production revision abc1234 passed.', 'Staging revision abc1234, unrelated tests passed.',
                      'Staging revision abc1234 is queued, lint passed.',
                      'Staging revision abc1234 is live, tests passed on a laptop.',
+                     'Zero tests passed on staging revision abc1234.',
+                     'Staging revision abc1234 passed only on my laptop.',
+                     'Staging revision abc1234 passed 0 of 12 checks.',
+                     'Lint passed for staging revision abc1234.',
+                     'One test passed on staging revision abc1234.',
+                     'Staging revision abc1234 passed 11 of 12 checks.',
+                     'Staging revision abc1234 passed; the final check failed.',
+                     'Staging revision abc1234 passed. On my laptop only.',
+                     'Staging revision abc1234 passed `only locally`.',
+                     '[Lint](https://example.invalid/check) passed on staging revision abc1234.',
+                     'Staging revision 0000000 passed.',
+                     'Verified on staging revision web-42 (commit abc1234) except export.',
+                     'Only lint was verified on staging revision web-42.',
+                     'Example: staging revision abc1234 passed.',
                      'Has staging revision abc1234 passed?'):
             with self.subTest(text=text):
                 item = merged(1, timeline=[reopen], comments=[
@@ -960,6 +976,8 @@ class PriorityTests(unittest.TestCase):
                 self.assertEqual(row['rule_work'], 'deployed-acceptance')
                 self.assertIn('waits-on-deploy', row['flags'])
         for text in ('Verified on staging revision web-42 (commit abc1234).',
+                     'Verified on staging revision web-00042 (commit abc1234); all criteria passed.',
+                     'Staging revision abc1234 passed.',
                      'Staging revision abc1234 passed. No errors.',
                      'Staging revision abc1234 was deployed and verified.'):
             with self.subTest(text=text):
@@ -1134,6 +1152,189 @@ class RankedDeliveryTests(unittest.TestCase):
 
     def test_review_charges_current_pool(self):
         self.check_return_pool(True)
+
+    def review_task(self, session, number=1):
+        from monarchy.preferences import Preferences
+        from monarchy.supervision import Royalty
+        binding = dict(repo=self.repo, session_id=session, workspace_id='11111111-1111-4111-8111-111111111111')
+        meta = dict(binding=binding, authority_ref='direct-assignment', brief='Review the fixture',
+                    execution_mode='read-only', delivery_lane=number)
+        task = Preferences(self.records).bind(dict(task_id='review', repository=self.repo,
+                                                   owner=session, metadata=meta))
+        self.records.create_task('review', self.repo, session, metadata=task['metadata'])
+        return Royalty(self.records)
+
+    def admit_review(self, operation):
+        return self.records.set_operation_state(operation['operation_id'], 'in_flight',
+                                                expected_state='prepared', backlog_snapshot=self.snapshot)
+
+    def test_ranked_review_requires_a_real_reservation(self):
+        royalty = self.review_task(self.owner)
+        with self.assertRaisesRegex(Conflict, 'reserved delivery lane'):
+            royalty.prepare_dispatch('review')
+        self.store.save('overrides.json', {'issue:2': dict(hold=True)})
+        self.assertEqual(self.refill(), [1])
+        with self.assertRaisesRegex(Conflict, 'reserved independent session'):
+            royalty.prepare_dispatch('review')
+        self.assertEqual(self.records.list_operations(task_id='review'), [])
+
+    def test_review_requires_mapped_pool_at_both_journal_boundaries(self):
+        self.check_return_pool(True)
+        royalty = self.review_task(SESSION)
+        settings = self.store.read('ranking.json')
+        before = self.delivery.state(self.repo)
+        for sessions in ({}, {SESSION: 'guest'}):
+            self.store.save('ranking.json', settings | dict(sessions=sessions))
+            with self.assertRaisesRegex(Conflict, 'native assignment'):
+                royalty.prepare_dispatch('review')
+            self.assertEqual(self.delivery.state(self.repo), before)
+            self.assertEqual(self.records.list_operations(task_id='review'), [])
+        settings['sessions'][SESSION] = 'local'
+        self.store.save('ranking.json', settings)
+        prepared = royalty.prepare_dispatch('review')
+        bound = self.delivery.state(self.repo)
+        self.assertEqual(bound['charged'], 1)
+        self.assertEqual(bound['lanes'][0]['dispatch_session'], SESSION)
+        self.assertNotIn('writer_branch', prepared['request'])
+        self.assertNotIn('backlog', self.records.get_task('review')['metadata'])
+        for sessions in ({}, {SESSION: 'guest'}):
+            self.store.save('ranking.json', settings | dict(sessions=sessions))
+            with self.assertRaisesRegex(Conflict, 'native assignment'):
+                self.admit_review(prepared)
+            self.assertEqual(self.records.get_operation(prepared['operation_id']), prepared)
+            self.assertEqual(self.delivery.state(self.repo), bound)
+        self.store.save('ranking.json', settings)
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+        self.assertIsNone(self.records._connection.execute('SELECT 1 FROM dispatch_reservations').fetchone())
+
+    def test_review_rechecks_holds_native_occupancy_and_capacity(self):
+        self.check_return_pool(True)
+        royalty = self.review_task(self.owner)
+        original = self.store.read('overrides.json')
+        held = original | {'issue:1': dict(hold=True)}
+        self.store.save('overrides.json', held)
+        with self.assertRaisesRegex(Conflict, 'operator-directive'):
+            royalty.prepare_dispatch('review')
+        self.store.save('overrides.json', original)
+        prepared = royalty.prepare_dispatch('review')
+        self.store.save('overrides.json', held)
+        with self.assertRaisesRegex(Conflict, 'operator-directive'):
+            self.admit_review(prepared)
+        self.store.save('overrides.json', original)
+        settings = self.store.read('ranking.json')
+        self.store.save('ranking.json', settings | dict(capacity=dict(guest=2, local=0)))
+        with self.assertRaises(Conflict):
+            self.admit_review(prepared)
+        self.store.save('ranking.json', settings)
+        self.store.observe('native-mac', [self.store.read('native-mac-accepted.json')])
+        with self.assertRaises(Conflict):
+            self.admit_review(prepared)
+        self.store.observe('native-mac', [self.store.read('native-mac-succeeded.json')])
+        self.assertEqual(self.refill('unmapped-worker'), [])
+        with self.assertRaisesRegex(Conflict, 'pool capacity'):
+            self.admit_review(prepared)
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+
+    def test_review_needs_fresh_census_and_source(self):
+        from unittest.mock import patch
+        self.check_return_pool(True)
+        royalty = self.review_task(self.owner)
+        later = datetime.now(timezone.utc) + timedelta(minutes=2)
+        with patch('monarchy.delivery.datetime', wraps=datetime) as clock:
+            clock.now.return_value = later
+            with self.assertRaisesRegex(Conflict, 'fresh delivery census'):
+                royalty.prepare_dispatch('review', backlog_snapshot=self.snapshot)
+        prepared = royalty.prepare_dispatch('review')
+        with patch('monarchy.delivery.datetime', wraps=datetime) as clock:
+            clock.now.return_value = later
+            with self.assertRaisesRegex(Conflict, 'fresh delivery census'):
+                self.admit_review(prepared)
+        with self.assertRaisesRegex(Conflict, 'fresh source read'):
+            self.records.set_operation_state(prepared['operation_id'], 'in_flight', expected_state='prepared')
+        self.snapshot['observed_at'] = (later - timedelta(minutes=4)).isoformat()
+        with self.assertRaisesRegex(Conflict, 'stale'):
+            self.admit_review(prepared)
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+
+    def test_ranked_review_refreshes_only_unprepared_placement(self):
+        self.check_return_pool(True)
+        settings = self.store.read('ranking.json')
+        settings['sessions'][SESSION] = 'guest'
+        self.store.save('ranking.json', settings)
+        royalty = self.review_task(SESSION)
+        original = self.delivery.state(self.repo)['lanes'][0]
+        self.source['items'][0]['guestSafe'] = True
+        self.store.save('snapshot.json', self.source)
+        with self.assertRaises(Conflict):
+            royalty.prepare_dispatch('review')
+        self.assertEqual(self.refill(), [])
+        prepared = royalty.prepare_dispatch('review')
+        bound = self.delivery.state(self.repo)['lanes'][0]
+        self.assertEqual(bound['pool'], 'guest')
+        self.assertNotEqual(bound['candidate_id'], original['candidate_id'])
+        self.source['items'][0]['guestSafe'] = False
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(), [])
+        lane = self.delivery.state(self.repo)['lanes'][0]
+        for field in ('candidate_id', 'pool', 'dispatch_operation', 'dispatch_session', 'review_binding'):
+            self.assertEqual(lane[field], bound[field])
+        with self.assertRaises(Conflict):
+            self.admit_review(prepared)
+        self.source['items'][0]['guestSafe'] = True
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+
+    def test_review_cannot_shed_an_ineligible_typed_sweep_member(self):
+        self.sweep()
+        self.assertEqual(self.refill(), [2])
+        self.record('observe', number=2, observation=dict(kind='started', session='builder', native_ref='work'))
+        lane = self.delivery.state(self.repo)['lanes'][0]
+        self.record('observe', number=2, observation=dict(kind='local-candidate', head='1'*40, base='2'*40,
+                    assignment=lane['assignment'], candidate_ref='candidate', stopped_ref='stopped'))
+        self.store.save('overrides.json', {'issue:1': dict(hold=True)})
+        self.assertEqual(self.refill(), [])
+        self.store.save('overrides.json', {})
+        self.assertEqual(self.refill(), [2])
+        prepared = self.review_task(self.owner, 2).prepare_dispatch('review')
+        self.store.save('overrides.json', {'issue:1': dict(hold=True)})
+        with self.assertRaises(Conflict):
+            self.admit_review(prepared)
+        self.store.save('overrides.json', {})
+        self.facts[0]['wanted'] = False
+        self.assertEqual(self.refill(), [])
+        with self.assertRaises(Conflict):
+            self.admit_review(prepared)
+        self.facts[0]['wanted'] = True
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+
+    def test_review_of_owned_pr_keeps_issue_continuation_read_only(self):
+        self.store.save('overrides.json', {'issue:2': dict(hold=True)})
+        self.assertEqual(self.refill(), [1])
+        self.record('observe', number=1, observation=dict(kind='started', session='builder', native_ref='work'))
+        lane = self.delivery.state(self.repo)['lanes'][0]
+        head, branch = '1'*40, self.facts[0]['planned_branch']
+        self.record('observe', number=1, observation=dict(kind='published', assignment=lane['assignment'],
+                    pr=12, head=head, base='2'*40, stopped_ref='stopped', watch_ref='watch',
+                    head_repository=self.repo, head_branch=branch))
+        item = self.snapshot['items'][0]
+        item['linked_prs'] = [dict(number=12, repository=self.repo, state='OPEN', merged=False,
+                              node_id='pr-12', branch_repository=self.repo, branch=branch, source_revision=head)]
+        item['source_digest'] = digest({k:v for k,v in item.items() if k != 'source_digest'})
+        self.facts[0]['source_digest'] = item['source_digest']
+        self.snapshot['digest'] = digest({k:self.snapshot[k] for k in ('items', 'repository', 'references')})
+        self.source['items'][0]['guestSafe'] = False
+        self.store.save('snapshot.json', self.source)
+        self.assertEqual(self.refill(), [1])
+        with self.assertRaises(Conflict):
+            self.delivery.candidate(self.repo, 1)
+        prepared = self.review_task(self.owner).prepare_dispatch('review')
+        self.assertEqual(self.refill(), [])
+        self.assertEqual(self.admit_review(prepared)['state'], 'in_flight')
+        self.assertIsNone(self.records._connection.execute('SELECT 1 FROM dispatch_reservations').fetchone())
 
     def test_rework_charges_current_pool(self):
         self.check_return_pool(False)

@@ -15,7 +15,7 @@ from .records import Conflict, RecordError, _identifier
 
 def check_settings(settings):
     _identifier(settings['project'],'project')
-    if type(settings['sessions']) is not dict or any(v not in POOLS for v in settings['sessions'].values()):
+    if type(settings.get('sessions')) is not dict or any(v not in POOLS for v in settings['sessions'].values()):
         raise RecordError('ranking needs an explicit native session to pool map')
     for key,default in [('validation_minutes',60),('refresh_hours',4)]:
         value=settings.get(key,default)
@@ -238,13 +238,17 @@ def delivery_pool_slots(config, reservations, census):
     store = Store(config['ranking.home']['value'])
     with store.lock():
         settings = store.read('ranking.json')
-        free = dict(settings['capacity'])
-        sessions = settings['sessions']
-        active_threads = set()
-        for attempt in store.lanes()['attempts']:
-            if attempt['project'] == settings['project'] and attempt['active']:
-                free[attempt['pool']] -= 1
-                active_threads.add((attempt['thread'], attempt['pool']))
+        active = [a for a in store.lanes()['attempts'] if a['active'] and a['project'] == settings['project']]
+    return _pool_slots(settings, active, reservations, census)
+
+
+def _pool_slots(settings, active, reservations, census):
+    free = dict(settings['capacity'])
+    sessions = settings['sessions']
+    active_threads = set()
+    for attempt in active:
+        free[attempt['pool']] -= 1
+        active_threads.add((attempt['thread'], attempt['pool']))
     slots = [pool or sessions.get(session) for session, pool in reservations.items()]
     # A census entry for the same native session is another observation of
     # occupancy. Reservations remain charged until their own release receipt.
@@ -273,7 +277,7 @@ def held_assignments(records, project):
         yield row, group
 
 
-def placement(records,task,candidate, *, reservation=None):
+def placement(records,task,candidate, *, reservation=None, review_slots=None, census=()):
     """Called under the dispatch journal transaction at preparation and admission."""
     ranked=candidate['selection'].get('ranking')
     if ranked is None:
@@ -290,6 +294,19 @@ def placement(records,task,candidate, *, reservation=None):
     if any(a['repository'] == candidate['repository'] and
            any(item_key(member) in chosen['group'] for member in a.get('members', [a])) for a in lanes):
         raise Conflict('a group member already has an accepted native attempt')
+    if review_slots is not None:
+        session = task['owner']
+        if (session in census or any(a['thread'] == session for a in lanes)
+                or records._connection.execute(
+                    "SELECT 1 FROM dispatch_reservations WHERE session_id=? AND state='held'", (session,)
+                ).fetchone()):
+            raise Conflict('review session is already occupied')
+        # The board already charges this reviewer once, alongside other lanes
+        # and held writers. Recheck the live registry and latest host census.
+        free, slots = _pool_slots(settings, lanes, review_slots, census)
+        if (review_slots.get(session) != pool or chosen['capacity'] != settings['capacity'][pool]
+                or chosen['free'] != free[pool] or slots.count(pool) + slots.count(None) > free[pool]):
+            raise Conflict('reserved review exceeds current pool capacity')
     occupied=sum(a['pool']==pool for a in lanes)
     for r, group in held_assignments(records, candidate['repository']):
         if r['reservation_id']==reservation:

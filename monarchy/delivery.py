@@ -274,6 +274,13 @@ def _owned_pr(lane):
     }
 
 
+def _review_vehicles(lane):
+    vehicles = {f"{lane['kind']}:{lane['number']}"}
+    if lane.get('pr'):
+        vehicles.add(f"pull-request:{lane['pr']}")
+    return vehicles
+
+
 def verify_continuation(records, project, grant_id, candidate):
     """Authorize a normal backlog binding or admission against the exact current journal lane."""
     continuation = candidate['selection']['continuation']
@@ -392,13 +399,21 @@ class Delivery:
             }
 
     def candidate(self, project, number):
+        return self._reserved_candidate(project, number, 'selected')
+
+    def _reserved_candidate(self, project, number, state):
         row = self.db.execute(
             'SELECT candidate,data FROM delivery_lanes WHERE project=? AND number=?',
             (project_name(project), _number(number)),
         ).fetchone()
-        if row is None or json.loads(row['data'])['state'] != 'selected':
-            raise Conflict('item has no selected builder assignment')
-        return json.loads(row['candidate'])
+        lane = json.loads(row['data']) if row else None
+        if not lane or lane['state'] != state:
+            raise Conflict('item has no selected builder assignment' if state == 'selected'
+                           else 'item has no reserved review assignment')
+        candidate = json.loads(row['candidate'])
+        if candidate['candidate_id'] != lane['candidate_id']:
+            raise Conflict('delivery candidate differs from its reservation')
+        return candidate
 
     def record(self, action, request):
         """One CAS against the project board. Retried native events cannot replay old effects."""
@@ -477,6 +492,14 @@ class Delivery:
                 or candidate['branch_repository'] != project
                 or 'refs/heads/' + candidate['branch'] != lane['branch']):
             return None
+        if lane['state'] in {'awaiting-review', 'review-reserved'}:
+            # Switching between an issue and its own PR may change the vehicle.
+            # A held sweep member must not silently disappear from the review.
+            vehicles = _review_vehicles(lane)
+            group = set(ranked_assignment(candidate)['group'])
+            if (f"{candidate['kind']}:{candidate['number']}" not in vehicles
+                    or group - vehicles != members - vehicles):
+                return None
         validate_candidate(candidate, snapshot, config=config)
         return candidate
 
@@ -487,6 +510,40 @@ class Delivery:
             (_payload(candidate), project, lane['number']),
         )
         self._save(project, lane)
+
+    def _check_ranked_review(self, project, lane, lanes, scan, task, config, snapshot, prepare):
+        """Validate the review reservation without creating a writer lease."""
+        from .priorities import placement, ranked_assignment
+
+        candidate = self._reserved_candidate(project, lane['number'], 'review-reserved')
+        ranked = ranked_assignment(candidate)
+        key = f"{candidate['kind']}:{candidate['number']}"
+        if (not ranked or ranked['pool'] != lane.get('pool')
+                or key not in _review_vehicles(lane) or key not in ranked['group']
+                or candidate['snapshot_digest'] != scan.get('source_digest')
+                or candidate['branch_repository'] != project
+                or 'refs/heads/' + candidate['branch'] != lane['branch']
+                or candidate['selection'].get('continuation') not in (None, _owned_pr(lane))):
+            raise Conflict('ranked review differs from its reserved assignment')
+        observed = scan.get('observed_at')
+        if not observed or not 0 <= (
+            datetime.now(timezone.utc) - datetime.fromisoformat(_at(observed))
+        ).total_seconds() <= MAX_SNAPSHOT_AGE_SECONDS:
+            raise Conflict('ranked review requires a fresh delivery census')
+        if snapshot is None:
+            if not prepare:
+                raise Conflict('ranked review admission requires a fresh source read receipt')
+            # The refill read covers this exact source and reservation.
+            snapshot = candidate['selection']['snapshot'] | {'observed_at': observed}
+        validate_candidate(candidate, snapshot, config=config)
+        binding = digest({key: lane.get(key) for key in (
+            'candidate_id', 'pr', 'head', 'base', 'local_candidate', 'dispatch_operation', 'dispatch_session'
+        )})
+        if not prepare and lane.get('review_binding') != binding:
+            raise Conflict('prepared review binding changed before admission')
+        placement(self.records, task, candidate,
+                  review_slots=self._reserved_slots(project, lanes), census=scan['occupied'])
+        lane['review_binding'] = binding
 
     def _renew_lane(self, project, lane, grant, inventory, req):
         if lane['grant'] == grant['grant_id'] or lane['state'] in {
@@ -705,20 +762,25 @@ class Delivery:
                 reasons.append('pr-branch-custody-conflict')
             builder = lane['state'] == 'selected'
             if not reasons and (builder or pool_free and lane['state'] == 'review-reserved'):
-                saved = self.candidate(project, lane['number']) if builder else None
-                changed = builder and saved['snapshot_digest'] != source['digest']
+                saved = self._reserved_candidate(project, lane['number'], lane['state'])
+                changed = saved['snapshot_digest'] != source['digest']
                 if lane.get('dispatch_operation') or lane.get('dispatch_session'):
+                    if not builder and not changed:
+                        current = self._current_candidate(
+                            project, lane, snapshot, config, facts, groups[lane['number']]
+                        )
+                        changed = current != saved
                     if changed:
                         reasons.append('reconcile-prepared-source-change')
                 elif changed or pool_free:
                     candidate = self._current_candidate(
-                        project, lane, snapshot, config, facts, groups[lane['number']], winner
+                        project, lane, snapshot, config, facts, groups[lane['number']], winner if builder else None
                     )
                     if candidate is None:
                         reasons.append('continuation-branch-changed')
                     elif pool_free and not move_slot(lane, ranked_assignment(candidate)['pool']):
                         reasons.append('pool-capacity')
-                    elif builder and candidate != saved:
+                    elif candidate != saved:
                         self._save_candidate(project, lane, candidate)
                         if pool_free:
                             groups[lane['number']] = set(ranked_assignment(candidate)['group'])
@@ -824,10 +886,10 @@ class Delivery:
                         pool = placement['pool']
                         if pool_full(pool) or held_members.intersection(placement['group']):
                             continue
-                    if lane['state'] == 'rework':
-                        self._save_candidate(project, lane, candidate)
-                        if pool_free:
-                            groups[lane['number']] = set(placement['group'])
+                    # Retain the current review selection, not the old builder's placement.
+                    self._save_candidate(project, lane, candidate)
+                    if pool_free:
+                        groups[lane['number']] = set(placement['group'])
                 lane.update(
                     state='review-reserved' if lane['state'] == 'awaiting-review' else 'selected',
                     eligibility_holds=[],
@@ -949,6 +1011,8 @@ class Delivery:
                 str(lane['number']): lane['grant_hold'] for lane in lanes if lane.get('grant_hold')
             },
         }
+        if pool_free and snapshot is not None:
+            scan['observed_at'] = snapshot['observed_at']
         self.db.execute('UPDATE delivery_boards SET scan=? WHERE project=?', (_payload(scan), project))
         return {
             'selected': selected,
@@ -1017,6 +1081,7 @@ class Delivery:
             (project, lane['branch'], lane['session']),
         ).fetchone():
             raise Conflict('settle the actual journal reservation and its operations first')
+        lane.pop('review_binding', None)
 
     def _start(self, project, lane, req, obs, *, existing=False):
         scan = json.loads(self._board(project)['scan'])
@@ -1648,14 +1713,21 @@ class Delivery:
         return {'host': successor, 'wake': req['wake']}
 
 
-def supervise_dispatch(records, operation, task, *, prepare):
+def supervise_dispatch(records, operation, task, *, prepare, backlog_snapshot=None):
     """Charge a project board's existing slots on the normal prepare/admit route."""
     board = Delivery(records)
     project = task['repository'].lower()
     host = board._board(project)
+    review = task['metadata']['execution_mode'] == 'read-only'
+    lane_number = task['metadata'].get('delivery_lane')
     if not host:
+        if review and lane_number is not None:
+            from .conversation import effective_config
+            if effective_config(records, project).get('ranking.home', {}).get('value'):
+                raise Conflict('ranked review requires a reserved delivery lane')
         return
     scan = json.loads(host['scan'])
+    config, _, _ = policy(records, project, current=True)
     custody = task['metadata'].get('delivery_custody')
     if scan.get('custody_epoch') or custody is not None:
         if custody != {'host': host['host'], 'epoch': scan.get('custody_epoch')}:
@@ -1663,7 +1735,6 @@ def supervise_dispatch(records, operation, task, *, prepare):
     lanes = board._lanes(project)
     session = task['owner']
     candidate = task['metadata'].get('backlog', {}).get('candidate', {})
-    lane_number = task['metadata'].get('delivery_lane')
     if lane_number is None and candidate:
         lane_number = next(
             (r['number'] for r in lanes if r['candidate_id'] == candidate['candidate_id']),
@@ -1705,7 +1776,8 @@ def supervise_dispatch(records, operation, task, *, prepare):
             'session'
         ] not in (None, session):
             raise Conflict('a different delivery operation or session already owns this slot')
-        if not prepare and lane.get('dispatch_operation') != operation['operation_id']:
+        if not prepare and (lane.get('dispatch_operation') != operation['operation_id']
+                            or lane.get('dispatch_session') != session):
             raise Conflict('no corresponding delivery reservation')
         if any(
             other['number'] != lane['number']
@@ -1715,8 +1787,12 @@ def supervise_dispatch(records, operation, task, *, prepare):
         ):
             raise Conflict('session is already reserved for another lane')
         lane.update(dispatch_session=session, dispatch_operation=operation['operation_id'])
+        if review and (config.get('ranking.home', {}).get('value') or 'pool' in lane):
+            if type(lane_number) is not int:
+                raise Conflict('ranked review requires an integer delivery lane')
+            board._check_ranked_review(project, lane, lanes, scan, task, config, backlog_snapshot, prepare)
         board._save(project, lane)
-    elif task['metadata']['execution_mode'] == 'read-only' and session not in scan['occupied']:
+    elif review and session not in scan['occupied']:
         raise Conflict(
             'project host must account for this read-only worker in its census or reserve a review slot'
         )
@@ -1730,7 +1806,6 @@ def supervise_dispatch(records, operation, task, *, prepare):
         for r in lanes
     ):
         raise Conflict('independent assignment overlaps a reserved delivery lane')
-    config, _, _ = policy(records, project, current=True)
     from .backlog import _project_cap
 
     count = board._capacity(project, lanes, set(scan['occupied']) | {session})

@@ -49,6 +49,15 @@ the journal checks for overlap with retained writers across pools. A native term
 receipt releases only that native attempt. A held writer reservation continues
 to count until the journal observes its release.
 
+A ranked review reserves its own current selection. Bind the independent
+read-only task to the integer `delivery_lane`. The host must map its session
+to the reserved pool and supply a census with a refill read at most one minute
+old. Preparation can use that read for the exact reserved source. Supply
+`--backlog-snapshot` for a fresh source read at admission. Both steps check
+the typed group, operator holds, live occupancy and pool capacity. A prepared
+review keeps its candidate, review target and session until reconciliation.
+The reviewer acquires no writer reservation or backlog authority.
+
 ## Dispatcher receipt boundary
 
 Run the receiver on **one authoritative host**, on a local filesystem. Each
@@ -231,7 +240,12 @@ Deployment requirements use the body's acceptance section and comments after
 the latest delivery merge. Environment and acceptance language must occur in
 one sentence. A passing record must identify an environment and revision,
 include a positive result in the same claim, and survive negation checks.
-A local test result or a placeholder revision cannot supply this proof. A reopen remains
+Use a standalone plain-text comment such as “Staging revision abc1234 passed.”
+or “Verified on staging revision web-42 (commit abc1234).” The whole assertion
+must describe the requested deployment. Partial counts, unrelated checks,
+local results, placeholders, markup and ambiguous qualifiers leave it pending.
+The optional confirmations “All criteria passed” and “No errors” may follow.
+A reopen remains
 unresolved until a later qualifying deployed record. Its nearest comment
 supplies the reason. A remaining implementation sentence yields finish
 remaining. An acceptance-only remaining sentence yields deployed acceptance.
